@@ -1,0 +1,7 @@
+stage,encoder,mode,ofat_step,knob,value,val_mae_db,val_rmse_db,val_band_mae_db,val_balance_mae_db,best_epoch,train_sec,cache_hit,params_json
+stage2_text_unimodal,none,text_only,1,lr_text,5e-05,3.7784,4.7086,2.1668,3.7812,3,271.0,False,"{""lr_text"": 5e-05, ""text_hidden"": 128}"
+stage2_text_unimodal,none,text_only,1,lr_text,0.0001,3.8975,4.8679,2.2112,3.9003,1,222.6,True,"{""lr_text"": 0.0001, ""text_hidden"": 128}"
+stage2_text_unimodal,none,text_only,1,lr_text,0.0002,3.8629,4.8233,2.1535,3.8657,2,272.5,False,"{""lr_text"": 0.0002, ""text_hidden"": 128}"
+stage2_text_unimodal,none,text_only,2,text_hidden,64,3.898,4.823,2.1814,3.9008,1,219.5,False,"{""lr_text"": 5e-05, ""text_hidden"": 64}"
+stage2_text_unimodal,none,text_only,2,text_hidden,128,3.7784,4.7086,2.1668,3.7812,3,271.0,True,"{""lr_text"": 5e-05, ""text_hidden"": 128}"
+stage2_text_unimodal,none,text_only,2,text_hidden,256,3.9681,4.9361,2.3343,3.9709,4,273.8,False,"{""lr_text"": 5e-05, ""text_hidden"": 256}"
