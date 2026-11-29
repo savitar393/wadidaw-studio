@@ -10,40 +10,40 @@
     "lr_text": 0.0001,
     "text_hidden": 128
   },
-  "val_mae_db": 2.3622,
+  "val_mae_db": 2.3389,
   "validation": {
     "sample_count": 800,
-    "mae_db": 2.3622,
-    "rmse_db": 2.9495,
-    "bias_db": -0.0286,
-    "max_error_db": 8.2954,
-    "r2": 0.6406,
-    "pearson_r": 0.82,
-    "spearman_rho": 0.7843,
-    "success_rate_1db": 7.75,
+    "mae_db": 2.3389,
+    "rmse_db": 3.0223,
+    "bias_db": -0.0093,
+    "max_error_db": 8.4064,
+    "r2": 0.6226,
+    "pearson_r": 0.7938,
+    "spearman_rho": 0.7658,
+    "success_rate_1db": 14.88,
     "mae_per_stem_db": {
-      "vocals": 2.0835,
-      "drums": 2.4278,
-      "bass": 2.3723,
-      "other": 2.5652
+      "vocals": 2.2951,
+      "drums": 2.3502,
+      "bass": 2.1846,
+      "other": 2.5258
     },
     "rmse_per_stem_db": {
-      "vocals": 2.7183,
-      "drums": 3.0924,
-      "bass": 2.8015,
-      "other": 3.1618
+      "vocals": 2.8795,
+      "drums": 3.1077,
+      "bass": 2.8047,
+      "other": 3.2743
     },
-    "band_mae_db": 1.2951,
-    "band_mse_norm": 0.020512,
-    "worst_band_error_db": 2.3031,
-    "log_spectral_distance_db": 1.6021,
-    "success_rate_band_001": 45.0,
-    "balance_mae_db": 2.3646,
-    "intent_direction_acc": 46.66,
-    "instruction_adherence": 7.75
+    "band_mae_db": 1.4229,
+    "band_mse_norm": 0.025763,
+    "worst_band_error_db": 2.4345,
+    "log_spectral_distance_db": 1.7182,
+    "success_rate_band_001": 44.5,
+    "balance_mae_db": 2.3415,
+    "intent_direction_acc": 49.22,
+    "instruction_adherence": 14.25
   },
-  "best_epoch": 5,
-  "train_sec": 2105.4,
+  "best_epoch": 1,
+  "train_sec": 1732.3,
   "cache_hit": false,
   "cache_key_hash": null
 }
