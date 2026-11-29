@@ -1,0 +1,2 @@
+variant,encoder,mode,n_seeds,test_human_mae_mean,test_human_mae_std,test_human_rmse_mean,test_human_band_mae,test_human_success_1db,test_human_adherence,test_synth_mae_mean,test_synth_mae_std,test_synth_band_mae,test_synth_adherence,params
+Unimodal Text (Stage 2 Best),none,text_only,3,3.6894,0.0135,4.6216,2.1649,1.6667,1.5,3.786,0.0536,2.2449,1.4833,"{""lr_text"": 5e-05, ""text_hidden"": 128}"
