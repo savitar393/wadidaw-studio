@@ -1,3 +1,0 @@
-mode,encoder,val_mae_db,val_rmse_db,val_band_mae_db,val_balance_mae_db,val_adherence_pct,best_epoch,train_sec,baseline_params
-audio_only,mert,2.2273,2.6255,1.3436,2.2313,6.25,1,377.4,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}"
-bimodal,mert,2.2339,2.9487,1.1962,2.2361,20.25,1,368.6,"{""lr_audio"": 0.0001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"

@@ -1,8 +1,0 @@
-mode,encoder,val_mae_db,val_rmse_db,val_band_mae_db,val_balance_mae_db,val_adherence_pct,best_epoch,train_sec,baseline_params
-audio_only,ast,2.2047,2.5969,1.4016,2.2089,5.75,3,2484.1,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}"
-audio_only,beats,2.209,2.6024,1.3954,2.2134,5.62,3,8628.2,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}"
-audio_only,cnn_scratch,2.2097,2.6055,1.4087,2.2139,5.38,3,309.1,"{""lr_scratch"": 0.001, ""wd_audio"": 0.0001}"
-bimodal,ast,2.0993,2.6737,1.258,2.1032,11.25,1,2069.5,"{""lr_audio"": 0.0001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
-bimodal,cnn_scratch,2.2865,2.8005,1.2909,2.2894,4.75,1,477.4,"{""lr_scratch"": 0.001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
-bimodal,beats,2.3389,3.0223,1.4229,2.3415,14.25,1,1732.3,"{""lr_audio"": 0.0001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
-text_only,none,3.8975,4.8679,2.2112,3.9003,2.25,1,222.6,"{""lr_text"": 0.0001, ""text_hidden"": 128}"
