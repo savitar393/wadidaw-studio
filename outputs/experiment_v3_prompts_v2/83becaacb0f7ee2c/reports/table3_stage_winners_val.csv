@@ -1,4 +1,6 @@
 stage,encoder,mode,baseline_val_mae,tuned_val_mae,delta_mae_db,best_tuned_params,best_full_params
 stage1_audio_unimodal,cnn_scratch,audio_only,2.2097,2.208,-0.0017,"{""lr_scratch"": 0.002, ""wd_audio"": 0.0001}","{""lr_scratch"": 0.002, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,mert,audio_only,2.2273,2.2188,-0.0085,"{""lr_audio"": 0.0002, ""wd_audio"": 0.001}","{""lr_audio"": 0.0002, ""wd_audio"": 0.001}"
 stage2_text_unimodal,none,text_only,3.8616,3.7138,-0.1478,"{""lr_text"": 5e-05, ""text_hidden"": 256}","{""lr_text"": 5e-05, ""text_hidden"": 256}"
 stage3_bimodal_audio,cnn_scratch,bimodal,2.2022,2.2006,-0.0016,"{""lr_scratch"": 0.002, ""wd_audio"": 0.001}","{""lr_scratch"": 0.002, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.001}"
+stage3_bimodal_audio,mert,bimodal,2.2542,2.2082,-0.046,"{""lr_audio"": 5e-05, ""wd_audio"": 0.001}","{""lr_audio"": 5e-05, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.001}"
