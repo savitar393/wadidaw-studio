@@ -1,0 +1,47 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "encoder": "mert",
+  "mode": "audio_only",
+  "member": 3,
+  "seed": 42,
+  "baseline_params": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001
+  },
+  "val_mae_db": 2.2075,
+  "validation": {
+    "sample_count": 1600,
+    "mae_db": 2.2075,
+    "rmse_db": 2.6011,
+    "bias_db": -0.0032,
+    "max_error_db": 6.3057,
+    "r2": 0.7205,
+    "pearson_r": 0.849,
+    "spearman_rho": 0.8217,
+    "success_rate_1db": 8.75,
+    "mae_per_stem_db": {
+      "vocals": 2.1518,
+      "drums": 2.1951,
+      "bass": 1.8573,
+      "other": 2.6257
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4763,
+      "drums": 2.6226,
+      "bass": 2.3042,
+      "other": 2.957
+    },
+    "band_mae_db": 1.3751,
+    "band_mse_norm": 0.019035,
+    "worst_band_error_db": 2.3225,
+    "log_spectral_distance_db": 1.6513,
+    "success_rate_band_001": 31.0,
+    "balance_mae_db": 2.2118,
+    "intent_direction_acc": 35.41,
+    "instruction_adherence": 6.0
+  },
+  "best_epoch": 3,
+  "train_sec": 2992.5,
+  "cache_hit": false,
+  "cache_key_hash": null
+}
