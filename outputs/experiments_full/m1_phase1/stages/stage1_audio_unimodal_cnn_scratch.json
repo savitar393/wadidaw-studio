@@ -1,0 +1,138 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "stage": "stage1_audio_unimodal",
+  "encoder": "cnn_scratch",
+  "mode": "audio_only",
+  "member": 1,
+  "seed": 42,
+  "baseline_params": {
+    "lr_scratch": 0.001,
+    "wd_audio": 0.0001
+  },
+  "baseline_val_mae_db": 2.1966,
+  "best_tuned_params": {
+    "lr_scratch": 0.001,
+    "wd_audio": 0.0001
+  },
+  "best_full_params": {
+    "lr_scratch": 0.001,
+    "wd_audio": 0.0001
+  },
+  "best_val_mae_db": 2.1966,
+  "best_validation": {
+    "sample_count": 1600,
+    "mae_db": 2.1966,
+    "rmse_db": 2.5908,
+    "bias_db": -0.003,
+    "max_error_db": 5.8682,
+    "r2": 0.7227,
+    "pearson_r": 0.8501,
+    "spearman_rho": 0.8229,
+    "success_rate_1db": 6.25,
+    "mae_per_stem_db": {
+      "vocals": 2.1485,
+      "drums": 2.1778,
+      "bass": 1.8347,
+      "other": 2.6253
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4651,
+      "drums": 2.6121,
+      "bass": 2.2927,
+      "other": 2.9483
+    },
+    "band_mae_db": 1.3831,
+    "band_mse_norm": 0.019302,
+    "worst_band_error_db": 2.329,
+    "log_spectral_distance_db": 1.6575,
+    "success_rate_band_001": 29.25,
+    "balance_mae_db": 2.201,
+    "intent_direction_acc": 39.56,
+    "instruction_adherence": 5.38
+  },
+  "delta_mae_db": 0.0,
+  "n_trials_logged": 5,
+  "n_cache_hits": 2,
+  "trials": [
+    {
+      "stage": "stage1_audio_unimodal",
+      "encoder": "cnn_scratch",
+      "mode": "audio_only",
+      "ofat_step": 1,
+      "knob": "lr_scratch",
+      "value": 0.0005,
+      "val_mae_db": 2.1973,
+      "val_rmse_db": 2.5916,
+      "val_band_mae_db": 1.3817,
+      "val_balance_mae_db": 2.2017,
+      "best_epoch": 5,
+      "train_sec": 132.3,
+      "cache_hit": false,
+      "params_json": "{\"lr_scratch\": 0.0005, \"wd_audio\": 0.0001}"
+    },
+    {
+      "stage": "stage1_audio_unimodal",
+      "encoder": "cnn_scratch",
+      "mode": "audio_only",
+      "ofat_step": 1,
+      "knob": "lr_scratch",
+      "value": 0.001,
+      "val_mae_db": 2.1966,
+      "val_rmse_db": 2.5908,
+      "val_band_mae_db": 1.3831,
+      "val_balance_mae_db": 2.201,
+      "best_epoch": 5,
+      "train_sec": 136.8,
+      "cache_hit": true,
+      "params_json": "{\"lr_scratch\": 0.001, \"wd_audio\": 0.0001}"
+    },
+    {
+      "stage": "stage1_audio_unimodal",
+      "encoder": "cnn_scratch",
+      "mode": "audio_only",
+      "ofat_step": 1,
+      "knob": "lr_scratch",
+      "value": 0.002,
+      "val_mae_db": 2.1983,
+      "val_rmse_db": 2.5918,
+      "val_band_mae_db": 1.3836,
+      "val_balance_mae_db": 2.2027,
+      "best_epoch": 5,
+      "train_sec": 131.4,
+      "cache_hit": false,
+      "params_json": "{\"lr_scratch\": 0.002, \"wd_audio\": 0.0001}"
+    },
+    {
+      "stage": "stage1_audio_unimodal",
+      "encoder": "cnn_scratch",
+      "mode": "audio_only",
+      "ofat_step": 2,
+      "knob": "wd_audio",
+      "value": 0.0001,
+      "val_mae_db": 2.1966,
+      "val_rmse_db": 2.5908,
+      "val_band_mae_db": 1.3831,
+      "val_balance_mae_db": 2.201,
+      "best_epoch": 5,
+      "train_sec": 136.8,
+      "cache_hit": true,
+      "params_json": "{\"lr_scratch\": 0.001, \"wd_audio\": 0.0001}"
+    },
+    {
+      "stage": "stage1_audio_unimodal",
+      "encoder": "cnn_scratch",
+      "mode": "audio_only",
+      "ofat_step": 2,
+      "knob": "wd_audio",
+      "value": 0.001,
+      "val_mae_db": 2.197,
+      "val_rmse_db": 2.5911,
+      "val_band_mae_db": 1.3836,
+      "val_balance_mae_db": 2.2014,
+      "best_epoch": 5,
+      "train_sec": 131.5,
+      "cache_hit": false,
+      "params_json": "{\"lr_scratch\": 0.001, \"wd_audio\": 0.001}"
+    }
+  ]
+}
