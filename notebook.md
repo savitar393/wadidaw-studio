@@ -1,3 +1,5 @@
+Panduan training dataset lengkap ada di [README](README.md#training-empat-encoder-dengan-seluruh-prompt). Catatan di bawah mendokumentasikan eksperimen terdahulu.
+
 Analyzed README.md:L1-163
 Analyzed README.md:L1-51
 Ran summarize cells of existing Kaggle and Colab notebooks

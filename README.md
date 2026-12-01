@@ -2,6 +2,28 @@
 
 Sistem pencampuran musik (*gain staging* 4 stem) berbasis instruksi teks Bahasa Indonesia menggunakan pendekatan **Supervised Multimodal Regression** pada dataset **MUSDB18-HQ**.
 
+## Training empat encoder dengan seluruh prompt
+
+Buka [notebook eksperimen](notebooks/1_audio_encoder_experiment_unified.ipynb) di Kaggle atau Colab dengan GPU. Di Kaggle, aktifkan Internet dan tambahkan `deathstrawberry/waveform16k` sebagai Input. Di Colab, gunakan Drive untuk menyimpan hasil antar-sesi.
+
+Notebook menggabungkan seluruh pasangan audio–prompt dalam split asal. Cell 3 membangun manifest di `data/cache/prompts_full/` dan mencetak jumlahnya.
+
+| Split | Prompt unik | Pasangan audio–prompt |
+|---|---:|---:|
+| Train | 668 | 6.400 |
+| Validasi | 251 | 1.600 |
+| Test sintetis | 349 | 4.000 |
+
+Totalnya 1.268 prompt unik. Evaluasi final juga memakai 200 sampel `test_human` terpisah. Kedua kumpulan prompt memakai cuplikan audio yang sama. Pada train, masing-masing menyumbang 3.200 pasangan per epoch.
+
+1. Di **Cell 1**, pilih `MEMBER` sesuai encoder. Gunakan `1` untuk CNN scratch dan tugas tambahan IndoBERT text-only, `2` untuk AST, `3` untuk MERT, atau `4` untuk BEATs.
+2. Pilih `PHASE = "phase1"` dan **Run All** untuk baseline dan tuning audio. Setelah selesai, gunakan member yang sama dan ulangi **Run All** dengan `"phase2"` untuk tuning teks, lalu `"phase3"` untuk training final dan evaluasi dengan seed 42, 123, dan 2026. Keempat member dapat bekerja paralel.
+3. Hasil setiap sesi ada di `outputs/experiments_full/m<MEMBER>_<PHASE>/`. Contohnya, hasil tuning MERT ada di `m3_phase2/stages/`, metrik final di `m3_phase3/test_ablation/`, dan bobot di `m3_phase3/checkpoints/bimodal_final_mert_seed42.pt`.
+4. Pada checkout lokal yang sama atau Drive bersama, fase berikutnya menemukan hasil sebelumnya secara otomatis. Untuk sesi Kaggle baru, pasang ZIP ringan fase sebelumnya sebagai Input, misalnya `experiments_full_m3_phase1.zip`. Jika melanjutkan Phase 3 di VM baru, pasang ZIP hasil dan ZIP checkpoint dari sesi Phase 3 yang tersimpan. Gunakan `FORCE_RERUN = False` agar run yang sudah selesai dapat dipakai kembali.
+5. Untuk laporan tim, kumpulkan ZIP ringan dari ketiga fase keempat member. Pasang sebagai Input, atau ekstrak ke `outputs/experiments_full/` di checkout lokal. Jalankan `PHASE = "report_only"` sekali. Buka `outputs/experiments_full/summary/reports/table4_final_test_ablation.csv` untuk metrik test lintas encoder.
+
+Di Kaggle, folder repo berada di `/kaggle/working/wadidaw-studio/` dan ZIP unduhan di `/kaggle/working/`. Di Colab, salinan permanen per fase berada di `MyDrive/ml_dabd_nlp/ml/2.Dokumentasi/experiments_full/` jika pengaturan Drive menggunakan nilai bawaan.
+
 ---
 
 ## Ringkasan Arsitektur
