@@ -1,0 +1,133 @@
+{
+  "protocol_version": "v3_ofat4stage_ep5_strict_prompts_v2_83becaacb0f7ee2c",
+  "encoder": "ast",
+  "mode": "bimodal",
+  "seed": 42,
+  "member": 2,
+  "env": {
+    "env": "colab",
+    "torch": "2.14.1+cu130",
+    "device": "cuda",
+    "gpu": "NVIDIA L4",
+    "vram_gb": 23.7
+  },
+  "trainable_params": 210861189,
+  "train_sec": 2360.8,
+  "epochs_run": 5,
+  "best_epoch": 3,
+  "validation": {
+    "sample_count": 800,
+    "mae_db": 2.2022,
+    "rmse_db": 2.6041,
+    "bias_db": -0.0019,
+    "max_error_db": 6.0198,
+    "r2": 0.7198,
+    "pearson_r": 0.8487,
+    "spearman_rho": 0.8212,
+    "success_rate_1db": 6.25,
+    "mae_per_stem_db": {
+      "vocals": 2.1319,
+      "drums": 2.1858,
+      "bass": 1.8588,
+      "other": 2.6321
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4733,
+      "drums": 2.6158,
+      "bass": 2.3106,
+      "other": 2.971
+    },
+    "band_mae_db": 1.3917,
+    "band_mse_norm": 0.019616,
+    "worst_band_error_db": 2.3496,
+    "log_spectral_distance_db": 1.6686,
+    "success_rate_band_001": 29.75,
+    "balance_mae_db": 2.2062,
+    "intent_direction_acc": 40.12,
+    "instruction_adherence": 4.0
+  },
+  "test_human": null,
+  "test_synthetic": null,
+  "checkpoint": null,
+  "history": [
+    {
+      "epoch": 1,
+      "epoch_sec": 472.6,
+      "val_mae_db": 2.2616,
+      "val_rmse_db": 2.6753,
+      "val_band_mae_db": 1.3577,
+      "val_balance_mae_db": 2.2653,
+      "val_success_1db": 7.25,
+      "val_adherence": 5.5
+    },
+    {
+      "epoch": 2,
+      "epoch_sec": 472.2,
+      "val_mae_db": 2.2274,
+      "val_rmse_db": 2.6157,
+      "val_band_mae_db": 1.3807,
+      "val_balance_mae_db": 2.2316,
+      "val_success_1db": 8.38,
+      "val_adherence": 5.88
+    },
+    {
+      "epoch": 3,
+      "epoch_sec": 472.3,
+      "val_mae_db": 2.2022,
+      "val_rmse_db": 2.6041,
+      "val_band_mae_db": 1.3917,
+      "val_balance_mae_db": 2.2062,
+      "val_success_1db": 6.25,
+      "val_adherence": 4.0
+    },
+    {
+      "epoch": 4,
+      "epoch_sec": 472.0,
+      "val_mae_db": 2.2647,
+      "val_rmse_db": 2.6687,
+      "val_band_mae_db": 1.4461,
+      "val_balance_mae_db": 2.2704,
+      "val_success_1db": 6.0,
+      "val_adherence": 4.75
+    },
+    {
+      "epoch": 5,
+      "epoch_sec": 471.7,
+      "val_mae_db": 2.25,
+      "val_rmse_db": 2.6603,
+      "val_band_mae_db": 1.4225,
+      "val_balance_mae_db": 2.2545,
+      "val_success_1db": 5.88,
+      "val_adherence": 4.25
+    }
+  ],
+  "cache_key_payload": {
+    "protocol_version": "v3_ofat4stage_ep5_strict_prompts_v2_83becaacb0f7ee2c",
+    "encoder": "ast",
+    "mode": "bimodal",
+    "seed": 42,
+    "max_epochs": 5,
+    "patience": 3,
+    "all_hyperparams": {
+      "lr_audio": 5e-05,
+      "wd_audio": 0.0001,
+      "dropout_audio": 0.1,
+      "lr_text": 0.0001,
+      "wd_text": 0.0001,
+      "dropout_text": 0.15,
+      "text_hidden": 128,
+      "text_model": "indobenchmark/indobert-base-p1",
+      "d_model": 128,
+      "lr_head": 0.001,
+      "wd_head": 0.0001,
+      "eta_min": 1e-06,
+      "grad_clip": 1.0,
+      "effective_batch": 16,
+      "aux_lambda": [
+        0.1,
+        0.1
+      ]
+    }
+  },
+  "cache_key_hash": "bc8a3d8929ef6337"
+}
