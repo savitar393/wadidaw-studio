@@ -1,0 +1,12 @@
+stage,encoder,mode,baseline_val_mae,tuned_val_mae,delta_mae_db,best_tuned_params,best_full_params
+stage1_audio_unimodal,cnn_scratch,audio_only,2.1966,2.1966,0.0,"{""lr_scratch"": 0.001, ""wd_audio"": 0.0001}","{""lr_scratch"": 0.001, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,mert,audio_only,2.2075,2.1999,-0.0076,"{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}","{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,beats,audio_only,2.219,2.2005,-0.0185,"{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}","{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,ast,audio_only,2.2185,2.2115,-0.007,"{""lr_audio"": 0.0002, ""wd_audio"": 0.001}","{""lr_audio"": 0.0002, ""wd_audio"": 0.001}"
+stage2_text_unimodal,none,text_only,3.854,3.7576,-0.0964,"{""lr_text"": 5e-05, ""text_hidden"": 256}","{""lr_text"": 5e-05, ""text_hidden"": 256}"
+stage3_bimodal_audio,cnn_scratch,bimodal,2.1865,1.8609,-0.3256,"{""lr_scratch"": 0.002, ""wd_audio"": 0.0001}","{""lr_scratch"": 0.002, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,ast,bimodal,1.88,1.88,0.0,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}","{""lr_audio"": 0.0001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,beats,bimodal,2.1227,2.1227,0.0,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}","{""lr_audio"": 0.0001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,mert,bimodal,2.201,2.1967,-0.0043,"{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}","{""lr_audio"": 0.0002, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage4_bimodal_text,ast,bimodal,1.88,0.6669,-1.2131,"{""lr_text"": 5e-05, ""text_hidden"": 256}","{""lr_audio"": 0.0001, ""lr_text"": 5e-05, ""text_hidden"": 256, ""wd_audio"": 0.0001}"
+stage4_bimodal_text,cnn_scratch,bimodal,1.8609,0.7652,-1.0957,"{""lr_text"": 5e-05, ""text_hidden"": 256}","{""lr_scratch"": 0.002, ""lr_text"": 5e-05, ""text_hidden"": 256, ""wd_audio"": 0.0001}"
