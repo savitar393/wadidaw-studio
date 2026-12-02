@@ -1,0 +1,35 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "top2_stage3": [
+    "cnn_scratch",
+    "ast"
+  ],
+  "winner_encoder": "ast",
+  "winner_val_mae_db": 0.6669,
+  "best_audio_params_stage3": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001
+  },
+  "best_text_params_stage4": {
+    "lr_text": 5e-05,
+    "text_hidden": 256
+  },
+  "best_full_params": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001,
+    "lr_text": 5e-05,
+    "text_hidden": 256
+  },
+  "candidates": [
+    {
+      "encoder": "cnn_scratch",
+      "stage3_val_mae_db": 1.8609,
+      "stage4_val_mae_db": 0.7652
+    },
+    {
+      "encoder": "ast",
+      "stage3_val_mae_db": 1.88,
+      "stage4_val_mae_db": 0.6669
+    }
+  ]
+}

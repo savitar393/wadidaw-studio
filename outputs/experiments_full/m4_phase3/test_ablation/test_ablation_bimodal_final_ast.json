@@ -1,0 +1,168 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "name": "Bimodal Final (ast)",
+  "encoder": "ast",
+  "mode": "bimodal",
+  "params": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001,
+    "lr_text": 5e-05,
+    "text_hidden": 256
+  },
+  "n_seeds": 3,
+  "seeds": [
+    42,
+    123,
+    2026
+  ],
+  "source_stage": "stage3+stage4",
+  "validation": {
+    "mae_db_mean": 1.0659,
+    "mae_db_std": 0.2757,
+    "rmse_db_mean": 1.8192,
+    "rmse_db_std": 0.3072,
+    "r2_mean": 0.8594,
+    "r2_std": 0.0442,
+    "band_mae_db_mean": 0.6065,
+    "band_mae_db_std": 0.1651,
+    "band_mse_norm_mean": 0.0084,
+    "band_mse_norm_std": 0.0028,
+    "log_spectral_distance_db_mean": 0.7502,
+    "log_spectral_distance_db_std": 0.1965,
+    "success_rate_1db_mean": 61.27,
+    "success_rate_1db_std": 12.0605,
+    "balance_mae_db_mean": 1.0697,
+    "balance_mae_db_std": 0.2755,
+    "intent_direction_acc_mean": 78.41,
+    "intent_direction_acc_std": 5.9172,
+    "instruction_adherence_mean": 58.7533,
+    "instruction_adherence_std": 11.9327,
+    "mae_per_stem_db": {
+      "vocals": {
+        "mean": 0.9908,
+        "std": 0.2471
+      },
+      "drums": {
+        "mean": 1.0478,
+        "std": 0.2736
+      },
+      "bass": {
+        "mean": 1.06,
+        "std": 0.322
+      },
+      "other": {
+        "mean": 1.1652,
+        "std": 0.28
+      }
+    }
+  },
+  "test_human": {
+    "mae_db_mean": 1.2932,
+    "mae_db_std": 0.2528,
+    "rmse_db_mean": 2.0502,
+    "rmse_db_std": 0.296,
+    "r2_mean": 0.7898,
+    "r2_std": 0.0567,
+    "band_mae_db_mean": 0.75,
+    "band_mae_db_std": 0.1542,
+    "band_mse_norm_mean": 0.0107,
+    "band_mse_norm_std": 0.0036,
+    "log_spectral_distance_db_mean": 0.9292,
+    "log_spectral_distance_db_std": 0.1834,
+    "success_rate_1db_mean": 46.0,
+    "success_rate_1db_std": 6.9642,
+    "balance_mae_db_mean": 1.3068,
+    "balance_mae_db_std": 0.2526,
+    "intent_direction_acc_mean": 68.75,
+    "intent_direction_acc_std": 5.8013,
+    "instruction_adherence_mean": 44.5,
+    "instruction_adherence_std": 7.4833,
+    "mae_per_stem_db": {
+      "vocals": {
+        "mean": 1.1638,
+        "std": 0.2061
+      },
+      "drums": {
+        "mean": 1.4331,
+        "std": 0.4068
+      },
+      "bass": {
+        "mean": 1.2646,
+        "std": 0.3289
+      },
+      "other": {
+        "mean": 1.3112,
+        "std": 0.1591
+      }
+    }
+  },
+  "test_synthetic": {
+    "mae_db_mean": 0.8626,
+    "mae_db_std": 0.1886,
+    "rmse_db_mean": 1.6862,
+    "rmse_db_std": 0.2807,
+    "r2_mean": 0.8684,
+    "r2_std": 0.0417,
+    "band_mae_db_mean": 0.5168,
+    "band_mae_db_std": 0.1179,
+    "band_mse_norm_mean": 0.0076,
+    "band_mse_norm_std": 0.0027,
+    "log_spectral_distance_db_mean": 0.6475,
+    "log_spectral_distance_db_std": 0.1424,
+    "success_rate_1db_mean": 69.65,
+    "success_rate_1db_std": 7.221,
+    "balance_mae_db_mean": 0.8672,
+    "balance_mae_db_std": 0.1886,
+    "intent_direction_acc_mean": 82.9967,
+    "intent_direction_acc_std": 4.0628,
+    "instruction_adherence_mean": 68.9067,
+    "instruction_adherence_std": 6.9811,
+    "mae_per_stem_db": {
+      "vocals": {
+        "mean": 0.9177,
+        "std": 0.2253
+      },
+      "drums": {
+        "mean": 0.6942,
+        "std": 0.1958
+      },
+      "bass": {
+        "mean": 0.8181,
+        "std": 0.1623
+      },
+      "other": {
+        "mean": 1.0203,
+        "std": 0.1792
+      }
+    }
+  },
+  "per_seed": [
+    {
+      "seed": 42,
+      "best_epoch": 5,
+      "train_sec": 4958.6,
+      "checkpoint": "/content/wadidaw-studio/outputs/experiments_full/m4_phase3/checkpoints/bimodal_final_ast_seed42.pt",
+      "val_mae_db": 0.6901,
+      "test_human_mae_db": 0.9524,
+      "test_synthetic_mae_db": 0.5995
+    },
+    {
+      "seed": 123,
+      "best_epoch": 5,
+      "train_sec": 4965.5,
+      "checkpoint": "/content/wadidaw-studio/outputs/experiments_full/m4_phase3/checkpoints/bimodal_final_ast_seed123.pt",
+      "val_mae_db": 1.1638,
+      "test_human_mae_db": 1.37,
+      "test_synthetic_mae_db": 1.032
+    },
+    {
+      "seed": 2026,
+      "best_epoch": 5,
+      "train_sec": 4963.6,
+      "checkpoint": "/content/wadidaw-studio/outputs/experiments_full/m4_phase3/checkpoints/bimodal_final_ast_seed2026.pt",
+      "val_mae_db": 1.3439,
+      "test_human_mae_db": 1.5571,
+      "test_synthetic_mae_db": 0.9563
+    }
+  ]
+}
