@@ -1,0 +1,183 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "encoder": "none",
+  "mode": "text_only",
+  "seed": 2026,
+  "member": 2,
+  "env": {
+    "env": "colab",
+    "torch": "2.14.1+cu130",
+    "device": "cuda",
+    "gpu": "NVIDIA L4",
+    "vram_gb": 23.7
+  },
+  "trainable_params": 124639748,
+  "train_sec": 236.9,
+  "epochs_run": 4,
+  "best_epoch": 1,
+  "validation": {
+    "sample_count": 1600,
+    "mae_db": 3.8822,
+    "rmse_db": 4.8289,
+    "bias_db": 0.0028,
+    "max_error_db": 17.8047,
+    "r2": 0.0366,
+    "pearson_r": 0.2176,
+    "spearman_rho": 0.2191,
+    "success_rate_1db": 2.44,
+    "mae_per_stem_db": {
+      "vocals": 3.6081,
+      "drums": 3.7112,
+      "bass": 3.9578,
+      "other": 4.2516
+    },
+    "rmse_per_stem_db": {
+      "vocals": 4.5094,
+      "drums": 4.6276,
+      "bass": 4.8864,
+      "other": 5.258
+    },
+    "band_mae_db": 2.184,
+    "band_mse_norm": 0.055685,
+    "worst_band_error_db": 3.8817,
+    "log_spectral_distance_db": 2.6432,
+    "success_rate_band_001": 18.5,
+    "balance_mae_db": 3.885,
+    "intent_direction_acc": 42.56,
+    "instruction_adherence": 2.25
+  },
+  "test_human": {
+    "sample_count": 200,
+    "mae_db": 3.6127,
+    "rmse_db": 4.5499,
+    "bias_db": 0.0093,
+    "max_error_db": 14.4928,
+    "r2": -0.0141,
+    "pearson_r": 0.1614,
+    "spearman_rho": 0.1579,
+    "success_rate_1db": 4.0,
+    "mae_per_stem_db": {
+      "vocals": 3.6341,
+      "drums": 3.8619,
+      "bass": 3.6158,
+      "other": 3.3389
+    },
+    "rmse_per_stem_db": {
+      "vocals": 4.4865,
+      "drums": 4.7607,
+      "bass": 4.6159,
+      "other": 4.3253
+    },
+    "band_mae_db": 2.0328,
+    "band_mse_norm": 0.045277,
+    "worst_band_error_db": 3.4752,
+    "log_spectral_distance_db": 2.4359,
+    "success_rate_band_001": 17.5,
+    "balance_mae_db": 3.622,
+    "intent_direction_acc": 41.5,
+    "instruction_adherence": 3.5
+  },
+  "test_synthetic": {
+    "sample_count": 4000,
+    "mae_db": 3.6057,
+    "rmse_db": 4.5397,
+    "bias_db": 0.0029,
+    "max_error_db": 16.8398,
+    "r2": 0.0717,
+    "pearson_r": 0.2794,
+    "spearman_rho": 0.2726,
+    "success_rate_1db": 2.5,
+    "mae_per_stem_db": {
+      "vocals": 3.7442,
+      "drums": 3.8661,
+      "bass": 3.2747,
+      "other": 3.5378
+    },
+    "rmse_per_stem_db": {
+      "vocals": 4.7097,
+      "drums": 4.8225,
+      "bass": 4.1488,
+      "other": 4.448
+    },
+    "band_mae_db": 2.097,
+    "band_mse_norm": 0.052327,
+    "worst_band_error_db": 3.6961,
+    "log_spectral_distance_db": 2.548,
+    "success_rate_band_001": 19.48,
+    "balance_mae_db": 3.6086,
+    "intent_direction_acc": 45.69,
+    "instruction_adherence": 2.0
+  },
+  "checkpoint": null,
+  "history": [
+    {
+      "epoch": 1,
+      "epoch_sec": 56.9,
+      "val_mae_db": 3.8822,
+      "val_rmse_db": 4.8289,
+      "val_band_mae_db": 2.184,
+      "val_balance_mae_db": 3.885,
+      "val_success_1db": 2.44,
+      "val_adherence": 2.25
+    },
+    {
+      "epoch": 2,
+      "epoch_sec": 56.8,
+      "val_mae_db": 3.9658,
+      "val_rmse_db": 4.9695,
+      "val_band_mae_db": 2.2867,
+      "val_balance_mae_db": 3.9686,
+      "val_success_1db": 2.19,
+      "val_adherence": 1.75
+    },
+    {
+      "epoch": 3,
+      "epoch_sec": 56.8,
+      "val_mae_db": 4.015,
+      "val_rmse_db": 5.0328,
+      "val_band_mae_db": 2.2362,
+      "val_balance_mae_db": 4.0178,
+      "val_success_1db": 1.94,
+      "val_adherence": 1.69
+    },
+    {
+      "epoch": 4,
+      "epoch_sec": 56.6,
+      "val_mae_db": 3.9319,
+      "val_rmse_db": 4.9152,
+      "val_band_mae_db": 2.2731,
+      "val_balance_mae_db": 3.9347,
+      "val_success_1db": 2.38,
+      "val_adherence": 2.0
+    }
+  ],
+  "cache_key_payload": {
+    "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+    "encoder": "none",
+    "mode": "text_only",
+    "seed": 2026,
+    "max_epochs": 5,
+    "patience": 3,
+    "all_hyperparams": {
+      "lr_audio": null,
+      "wd_audio": null,
+      "dropout_audio": null,
+      "lr_text": 5e-05,
+      "wd_text": 0.0001,
+      "dropout_text": 0.15,
+      "text_hidden": 256,
+      "text_model": "indobenchmark/indobert-base-p1",
+      "d_model": 128,
+      "lr_head": 0.001,
+      "wd_head": 0.0001,
+      "eta_min": 1e-06,
+      "grad_clip": 1.0,
+      "effective_batch": 16,
+      "aux_lambda": [
+        0.0,
+        0.1
+      ]
+    }
+  },
+  "cache_key_hash": "8556c1147d470a29"
+}
