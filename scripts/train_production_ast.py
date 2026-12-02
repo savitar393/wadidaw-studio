@@ -24,7 +24,9 @@ import json
 import math
 import os
 import random
+import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -138,13 +140,32 @@ def build_or_load_stem_mel_power(
     if mel_power_file.is_file():
         npz = np.load(mel_power_file)
         if all(ap in npz.files for ap in unique_aps):
+            print(f"[mel_power] loaded cached {len(unique_aps)} excerpts from {mel_power_file}", flush=True)
             return {ap: npz[ap].astype(np.float32) for ap in unique_aps}
 
-    mel_map: dict[str, np.ndarray] = {}
-    for ap in unique_aps:
-        wf = np.load(waveform_path_for(ap, waveform_cache_dir)).astype(np.float32)
+    print(f"[mel_power] computing stem_mel_power for {len(unique_aps)} excerpts from {waveform_cache_dir}...", flush=True)
+
+    def _compute_one(ap: str) -> tuple[str, np.ndarray]:
+        wf_path = waveform_path_for(ap, waveform_cache_dir)
+        if not wf_path.is_file():
+            raise FileNotFoundError(
+                f"Waveform cache file not found: {wf_path} (for audio_path={ap!r} in dir={waveform_cache_dir})"
+            )
+        wf = np.load(wf_path).astype(np.float32)
+        if wf.ndim != 2 or wf.shape[0] != 4:
+            raise ValueError(
+                f"Invalid waveform shape {wf.shape} at {wf_path}. Expected 2D (4, >=16000); check waveform16k path!"
+            )
         logmel = extract_logmel_stems(wf)
-        mel_map[ap] = np.power(10.0, np.clip(logmel, -100.0, 20.0) / 10.0).mean(axis=-1).astype(np.float32)
+        return ap, np.power(10.0, np.clip(logmel, -100.0, 20.0) / 10.0).mean(axis=-1).astype(np.float32)
+
+    mel_map: dict[str, np.ndarray] = {}
+    workers = min(4, os.cpu_count() or 1)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for idx, (ap, arr) in enumerate(pool.map(_compute_one, unique_aps), start=1):
+            mel_map[ap] = arr
+            if idx % 300 == 0 or idx == len(unique_aps):
+                print(f"  [mel_power] {idx}/{len(unique_aps)}", flush=True)
 
     mel_power_file.parent.mkdir(parents=True, exist_ok=True)
     tmp = mel_power_file.with_suffix(f".tmp.{os.getpid()}.npz")
@@ -317,6 +338,7 @@ def train_production_model(
     max_samples: int | None = None,
     skip_test_eval: bool = False,
     text_branch_override: nn.Module | None = None,
+    drive_sync_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Train a production EncoderProbeModel with full train-vs-val logging and leak-free augmentation."""
     seed_everything(seed)
@@ -347,11 +369,21 @@ def train_production_model(
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
+        torch.set_float32_matmul_precision("high")
     bf16_ok = bool(torch.cuda.is_available() and torch.cuda.is_bf16_supported())
     amp = bool(use_amp and device.type == "cuda")
     amp_dtype = torch.bfloat16 if (amp and bf16_ok) else (torch.float16 if amp else torch.float32)
     use_scaler = bool(amp and amp_dtype == torch.float16)
     pin_mem = bool(device.type == "cuda")
+    print(
+        f"[setup] encoder={encoder} | device={device} | amp={'ON('+str(amp_dtype).split('.')[-1]+')' if amp else 'OFF'} | "
+        f"train={len(train_records)} | val={len(val_records)} | aug_prob={aug_prompt_prob} | dynamic_g0={dynamic_g0}",
+        flush=True,
+    )
 
     config: dict[str, Any] = {
         "d_model": 128,
@@ -557,12 +589,29 @@ def train_production_model(
                 tmp_ckpt,
             )
             os.replace(tmp_ckpt, ckpt_path)
+            # Persist CSV history & optional Drive backup on every new best epoch
+            hist_csv = out_dir / "train_history.csv"
+            with hist_csv.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=list(history[0].keys()))
+                writer.writeheader()
+                writer.writerows(history)
+            if drive_sync_dir is not None:
+                dst = Path(drive_sync_dir)
+                dst.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ckpt_path, dst / ckpt_path.name)
+                shutil.copy2(hist_csv, dst / hist_csv.name)
+                print(f"  [sync] backed up best checkpoint (ep {epoch}) -> {dst}", flush=True)
         elif patience > 0 and (epoch - int(best["epoch"])) >= patience:
             print(f"Early stop at epoch {epoch} (best epoch {best['epoch']})", flush=True)
             break
 
     # Export lightweight HF config/tokenizer assets alongside checkpoint for offline FastAPI startup
     export_hf_assets(model, out_dir / "hf_assets")
+
+    # Release train/val RAM caches before test evaluation (important on 12.7 GB Colab T4)
+    train_ds._wf_cache.clear()
+    val_ds._wf_cache.clear()
+    gc.collect()
 
     # Restore best validation weights for one-shot test evaluation
     if best["state"] is not None:
@@ -648,6 +697,11 @@ def train_production_model(
     (out_dir / "production_summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+    if drive_sync_dir is not None:
+        dst = Path(drive_sync_dir)
+        dst.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(out_dir, dst, dirs_exist_ok=True)
+        print(f"[sync] final production outputs synced -> {dst}", flush=True)
 
     del model, optimizer, scheduler, scaler
     gc.collect()
@@ -681,36 +735,65 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--waveform-dir", type=Path, default=DEFAULT_WAVEFORM_DIR)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--drive-sync-dir", type=Path, default=None)
     parser.add_argument("--max-samples", type=int, default=None)
     parser.add_argument("--skip-test-eval", action="store_true")
     args = parser.parse_args()
 
-    summary = train_production_model(
-        encoder=args.encoder,
-        epochs=args.epochs,
-        patience=args.patience,
-        seed=args.seed,
-        batch_size=args.batch_size,
-        effective_batch=args.effective_batch,
-        lr_audio=args.lr_audio,
-        lr_scratch=args.lr_scratch,
-        wd_audio=args.wd_audio,
-        lr_text=args.lr_text,
-        wd_text=args.wd_text,
-        text_hidden=args.text_hidden,
-        dropout_audio=args.dropout_audio,
-        dropout_text=args.dropout_text,
-        warmup_ratio=args.warmup_ratio,
-        aug_prompt_prob=args.aug_prompt_prob,
-        dynamic_g0=not args.no_dynamic_g0,
-        use_amp=not args.no_amp,
-        preload_waveform=args.preload,
-        num_workers=args.num_workers,
-        waveform_dir=args.waveform_dir,
-        out_dir=args.out_dir,
-        max_samples=args.max_samples,
-        skip_test_eval=args.skip_test_eval,
-    )
+    bs_candidates = list(
+        dict.fromkeys(
+            b for b in (args.batch_size, 4, 2) if b <= args.batch_size and args.effective_batch % b == 0
+        )
+    ) or [args.batch_size]
+
+    summary = None
+    last_exc: Exception | None = None
+    for idx, cand_bs in enumerate(bs_candidates):
+        try:
+            summary = train_production_model(
+                encoder=args.encoder,
+                epochs=args.epochs,
+                patience=args.patience,
+                seed=args.seed,
+                batch_size=cand_bs,
+                effective_batch=args.effective_batch,
+                lr_audio=args.lr_audio,
+                lr_scratch=args.lr_scratch,
+                wd_audio=args.wd_audio,
+                lr_text=args.lr_text,
+                wd_text=args.wd_text,
+                text_hidden=args.text_hidden,
+                dropout_audio=args.dropout_audio,
+                dropout_text=args.dropout_text,
+                warmup_ratio=args.warmup_ratio,
+                aug_prompt_prob=args.aug_prompt_prob,
+                dynamic_g0=not args.no_dynamic_g0,
+                use_amp=not args.no_amp,
+                preload_waveform=args.preload,
+                num_workers=args.num_workers,
+                waveform_dir=args.waveform_dir,
+                out_dir=args.out_dir,
+                drive_sync_dir=args.drive_sync_dir,
+                max_samples=args.max_samples,
+                skip_test_eval=args.skip_test_eval,
+            )
+            break
+        except torch.cuda.OutOfMemoryError as exc:
+            last_exc = exc
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            if idx + 1 < len(bs_candidates):
+                print(
+                    f"[OOM] batch_size={cand_bs} exceeded GPU VRAM; retrying with batch_size={bs_candidates[idx + 1]} "
+                    f"(effective_batch={args.effective_batch})...",
+                    flush=True,
+                )
+            else:
+                raise
+    if summary is None:
+        raise RuntimeError(f"Training failed: {last_exc}")
+
     print("\n=== PRODUCTION RETRAIN COMPLETE ===")
     print("Checkpoint:", summary["checkpoint"])
     print("Best epoch:", summary["best_epoch"], "| Val MAE:", summary["validation"]["mae_db"])
