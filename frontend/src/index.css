@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #0e1116;
+  --bg-panel: #161a22;
+  --bg-surface: #1d222d;
+  --border-subtle: #2a3140;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: #f1f5f9;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom studio gain fader styling */
+input[type="range"].studio-fader {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].studio-fader:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+input[type="range"].studio-fader::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #252c3b;
+  border: 1px solid #333c4f;
+}
+
+input[type="range"].studio-fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  border: 2px solid #38bdf8;
+  margin-top: -6px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+input[type="range"].studio-fader:hover:not(:disabled)::-webkit-slider-thumb {
+  background: #ffffff;
+  transform: scale(1.06);
+}
+
+input[type="range"].studio-fader:focus-visible {
+  outline: none;
+}
+
+input[type="range"].studio-fader:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35);
+}
+
+input[type="range"].studio-fader::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #252c3b;
+  border: 1px solid #333c4f;
+}
+
+input[type="range"].studio-fader::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  border: 2px solid #38bdf8;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

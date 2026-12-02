@@ -1,0 +1,301 @@
+"""Model registry, demo track discovery, and temporary audio session store for FastAPI."""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+import torch
+
+from wadidaw.app.inference import (
+    CHECKPOINT_DIR,
+    PRODUCTION_CHECKPOINT_DIR,
+    load_trained_model,
+    rerender_stems_with_gains,
+)
+from wadidaw.data.musdb import MUSDB_ROOT, ROOT
+from wadidaw.data.prompts import STEM_NAMES
+
+
+EXAMPLE_PROMPTS: tuple[str, ...] = (
+    "vokal paling menonjol, bass agak mundur, drum seimbang",
+    "buat drum lebih maju, bass sedikit lebih maju, instrumen pengiring lebih mundur",
+    "suara penyanyi lebih maju dan hangat, ketukan drum cukup mundur, bass tetap seimbang",
+    "instrumen pengiring paling menonjol di depan, vokal agak mundur, drum dan bass seimbang",
+    "jaga seluruh elemen vokal, drum, bass, dan instrumen pengiring agar seimbang natural",
+)
+
+
+@dataclass(frozen=True)
+class DiscoveredModel:
+    id: str
+    label: str
+    kind: str  # "encoder_probe" | "legacy_fusion" | "dsp_fallback"
+    encoder: str | None
+    path: Path | None
+    priority: int = 50
+
+
+def _infer_model_descriptor(path: Path, source_group: str) -> DiscoveredModel:
+    stem = path.stem
+    lower = stem.lower()
+    if "ast" in lower:
+        encoder = "ast"
+    elif "beats" in lower:
+        encoder = "beats"
+    elif "mert" in lower:
+        encoder = "mert"
+    elif "cnn_scratch" in lower or "scratch" in lower:
+        encoder = "cnn_scratch"
+    else:
+        encoder = None
+
+    is_probe = source_group in ("production", "experiments_full") or "prod" in lower or "bimodal_final" in lower
+    kind = "encoder_probe" if is_probe else "legacy_fusion"
+
+    if stem == "ast_indobert_prod_best":
+        priority = 1
+        label = "AST + IndoBERT (Production >5 ep)"
+    elif stem.startswith("bimodal_final_ast"):
+        priority = 2
+        label = f"AST + IndoBERT ({stem})"
+    elif source_group == "production":
+        priority = 5
+        label = f"{(encoder or 'Model').upper()} Production ({stem})"
+    elif source_group == "experiments_full":
+        priority = 10
+        label = f"{(encoder or 'Model').upper()} Experiment ({stem})"
+    else:
+        priority = 20
+        label = f"Legacy {stem.replace('_best', '').upper()}"
+
+    model_id = f"{source_group}:{stem}"
+    return DiscoveredModel(
+        id=model_id,
+        label=label,
+        kind=kind,
+        encoder=encoder,
+        path=path.resolve(),
+        priority=priority,
+    )
+
+
+class ModelRegistry:
+    """Discovers available checkpoints across production and experiment directories."""
+
+    def __init__(
+        self,
+        production_dir: Path = PRODUCTION_CHECKPOINT_DIR,
+        experiments_dir: Path = ROOT / "outputs" / "experiments_full",
+        legacy_dir: Path = CHECKPOINT_DIR,
+    ) -> None:
+        self.production_dir = Path(production_dir)
+        self.experiments_dir = Path(experiments_dir)
+        self.legacy_dir = Path(legacy_dir)
+
+    def list_models(self) -> list[DiscoveredModel]:
+        found: list[DiscoveredModel] = []
+        seen_paths: set[Path] = set()
+
+        def _collect(glob_iter: list[Path], group: str) -> None:
+            for p in sorted(glob_iter):
+                if not p.is_file():
+                    continue
+                rp = p.resolve()
+                if rp in seen_paths:
+                    continue
+                seen_paths.add(rp)
+                found.append(_infer_model_descriptor(rp, group))
+
+        if self.production_dir.is_dir():
+            _collect(list(self.production_dir.glob("*.pt")), "production")
+        if self.experiments_dir.is_dir():
+            _collect(list(self.experiments_dir.glob("*/checkpoints/*.pt")), "experiments_full")
+        if self.legacy_dir.is_dir():
+            _collect(list(self.legacy_dir.glob("*_best.pt")), "legacy")
+
+        found.sort(key=lambda m: (m.priority, m.id))
+        found.append(
+            DiscoveredModel(
+                id="dsp_fallback",
+                label="DSP + Indonesian Rule Parser (Fallback)",
+                kind="dsp_fallback",
+                encoder=None,
+                path=None,
+                priority=999,
+            )
+        )
+        return found
+
+    def get_default(self) -> DiscoveredModel:
+        return self.list_models()[0]
+
+    def resolve(self, model_id: str | None) -> DiscoveredModel:
+        models = self.list_models()
+        if not model_id or model_id == "auto":
+            return models[0]
+        for m in models:
+            if m.id == model_id:
+                return m
+        raise KeyError(f"Model checkpoint tidak ditemukan: '{model_id}'")
+
+    def preload_default(self, device: str) -> DiscoveredModel:
+        default = self.get_default()
+        if default.path is not None and default.path.is_file():
+            load_trained_model(default.path, device=device, use_cache=True)
+        return default
+
+
+def resolve_inference_device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def list_demo_test_songs(musdb_root: Path = MUSDB_ROOT) -> list[Path]:
+    test_dir = musdb_root / "test"
+    if not test_dir.is_dir():
+        return []
+    valid: list[Path] = []
+    for p in sorted(test_dir.iterdir()):
+        if p.is_dir() and all((p / f"{stem}.wav").is_file() for stem in STEM_NAMES):
+            valid.append(p)
+    return valid
+
+
+@dataclass
+class MixSession:
+    mix_id: str
+    directory: Path
+    sample_rate: int
+    active_mask: dict[str, bool]
+    ai_gains_db: dict[str, float]
+    version: int = 1
+    created_at: float = field(default_factory=time.time)
+    last_accessed_at: float = field(default_factory=time.time)
+
+
+class MixSessionStore:
+    """Thread-safe temporary file store for rendered WAV mixes and aligned stems."""
+
+    def __init__(self, max_sessions: int = 12, ttl_seconds: float = 1800.0) -> None:
+        self.root_dir = Path(tempfile.mkdtemp(prefix="wadidaw_api_sessions_"))
+        self.max_sessions = int(max_sessions)
+        self.ttl_seconds = float(ttl_seconds)
+        self._lock = threading.Lock()
+        self._sessions: dict[str, MixSession] = {}
+
+    def _evict_locked(self) -> None:
+        now = time.time()
+        expired = [
+            mid for mid, sess in self._sessions.items()
+            if (now - sess.last_accessed_at) > self.ttl_seconds
+        ]
+        for mid in expired:
+            self._remove_locked(mid)
+
+        while len(self._sessions) >= self.max_sessions:
+            oldest_id = min(self._sessions, key=lambda k: self._sessions[k].last_accessed_at)
+            self._remove_locked(oldest_id)
+
+    def _remove_locked(self, mix_id: str) -> None:
+        sess = self._sessions.pop(mix_id, None)
+        if sess is not None and sess.directory.exists():
+            shutil.rmtree(sess.directory, ignore_errors=True)
+
+    def create_session(
+        self,
+        *,
+        stems_stereo: dict[str, np.ndarray],
+        mixed_audio: np.ndarray,
+        original_audio: np.ndarray,
+        sample_rate: int,
+        active_mask: dict[str, bool],
+        ai_gains_db: dict[str, float],
+    ) -> MixSession:
+        mix_id = uuid.uuid4().hex[:12]
+        sess_dir = self.root_dir / mix_id
+        sess_dir.mkdir(parents=True, exist_ok=True)
+
+        sf.write(sess_dir / "mixed.wav", mixed_audio, sample_rate, format="WAV", subtype="PCM_16")
+        sf.write(sess_dir / "original.wav", original_audio, sample_rate, format="WAV", subtype="PCM_16")
+        np.savez(sess_dir / "stems.npz", **{k: np.asarray(v, dtype=np.float32) for k, v in stems_stereo.items()})
+
+        session = MixSession(
+            mix_id=mix_id,
+            directory=sess_dir,
+            sample_rate=int(sample_rate),
+            active_mask=dict(active_mask),
+            ai_gains_db=dict(ai_gains_db),
+        )
+        with self._lock:
+            self._evict_locked()
+            self._sessions[mix_id] = session
+        return session
+
+    def get_session(self, mix_id: str) -> MixSession:
+        with self._lock:
+            sess = self._sessions.get(mix_id)
+            if sess is None:
+                raise KeyError(f"Sesi mix '{mix_id}' tidak ditemukan atau sudah kedaluwarsa.")
+            sess.last_accessed_at = time.time()
+            return sess
+
+    def get_audio_path(self, mix_id: str, variant: str = "mixed") -> Path:
+        sess = self.get_session(mix_id)
+        if variant not in ("mixed", "original"):
+            raise ValueError(f"Varian audio tidak dikenal: '{variant}'")
+        path = sess.directory / f"{variant}.wav"
+        if not path.is_file():
+            raise FileNotFoundError(f"Berkas audio tidak ditemukan: {path.name}")
+        return path
+
+    def rerender(
+        self,
+        mix_id: str,
+        gains_db: dict[str, float],
+        *,
+        enable_limiter: bool = True,
+        target_peak_dbfs: float = -1.0,
+    ) -> dict[str, Any]:
+        sess = self.get_session(mix_id)
+        npz_path = sess.directory / "stems.npz"
+        with np.load(npz_path) as data:
+            stems_stereo = {name: data[name] for name in STEM_NAMES}
+
+        rendered = rerender_stems_with_gains(
+            stems_stereo=stems_stereo,
+            gains_db=gains_db,
+            active_mask=sess.active_mask,
+            enable_limiter=enable_limiter,
+            target_peak_dbfs=target_peak_dbfs,
+        )
+        tmp_wav = sess.directory / "mixed.tmp.wav"
+        sf.write(tmp_wav, rendered["mix"], sess.sample_rate, format="WAV", subtype="PCM_16")
+        tmp_wav.replace(sess.directory / "mixed.wav")
+
+        with self._lock:
+            sess.version += 1
+            sess.last_accessed_at = time.time()
+            new_version = sess.version
+
+        return {
+            "mix_id": mix_id,
+            "gains_db": rendered["gains_db"],
+            "enable_limiter": enable_limiter,
+            "target_peak_dbfs": target_peak_dbfs,
+            "metrics": rendered["metrics"],
+            "version": new_version,
+        }
+
+    def close(self) -> None:
+        with self._lock:
+            self._sessions.clear()
+        if self.root_dir.exists():
+            shutil.rmtree(self.root_dir, ignore_errors=True)

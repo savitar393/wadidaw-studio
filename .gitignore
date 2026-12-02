@@ -8,3 +8,6 @@ __pycache__/
 *.pyd
 dokumentasi.md
 docs/references/
+frontend/node_modules/
+frontend/dist/
+outputs/production/*.pt

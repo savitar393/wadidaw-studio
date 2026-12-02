@@ -47,8 +47,7 @@ Di Kaggle, folder repo berada di `/kaggle/working/wadidaw-studio/` dan ZIP unduh
 
 ```text
 wadidaw-studio/
-├── app/
-│   └── streamlit_app.py             # Entrypoint aplikasi Streamlit
+├── frontend/                        # Aplikasi web React + TypeScript + Vite (Studio UI)
 ├── configs/
 │   ├── m1.yaml                      # Konfigurasi M1 + ablasi
 │   ├── m2.yaml                      # Konfigurasi M2
@@ -60,13 +59,21 @@ wadidaw-studio/
 │   ├── prompts/                     # Bank prompt & manifest sampel multimodal
 │   └── cache/logmel/                # Cache log-mel (4, 64, 800) dalam float16 (.npy)
 ├── docs/
-│   └── how_to_deploy.md             # Panduan deployment lokal Streamlit
+│   └── how_to_deploy.md             # Panduan deployment lokal React + FastAPI
+├── notebooks/
+│   ├── 1_audio_encoder_experiment_unified.ipynb
+│   └── 2_retrain_production_ast.ipynb
 ├── outputs/
-│   ├── checkpoints/                 # Bobot model terbaik (*_best.pt)
+│   ├── experiments_full/            # Hasil eksperimen 4 encoder + summary/
+│   ├── production/                  # Checkpoint & evaluasi retrain produksi (>5 epoch)
+│   ├── checkpoints/                 # Bobot model lama (*_best.pt)
 │   ├── training/                    # Log kurva training (.csv) dan detail evaluasi (.json)
 │   ├── m1_results.csv               # Tabel hasil baseline & ablasi M1
 │   └── main_results.csv             # Tabel hasil perbandingan utama (mean ± std)
 ├── scripts/
+│   ├── aggregate_experiments_full.py# Agregasi lokal outputs/experiments_full/summary/
+│   ├── train_production_ast.py      # Retrain produksi AST + IndoBERT (>5 epoch)
+│   ├── eval_production_model.py     # Error analysis & audit clipping EncoderProbeModel
 │   ├── create_song_splits.py        # Generator split manifest & bank prompt
 │   ├── build_dataset.py             # Ekstraktor cache log-mel & sampel multimodal
 │   ├── build_panns_cache.py         # Cache fitur frozen PANNs CNN14 untuk M2 (opsional)
@@ -78,14 +85,15 @@ wadidaw-studio/
 │   ├── compare_m1.py                # Pembanding/papan peringkat run M1 (pairwise & --runs)
 │   ├── test_data_pipeline.py        # Unit test pipeline data & prompt
 │   ├── test_models_and_training.py  # Unit test model, loss, & training
+│   ├── test_production_stack.py     # Unit test EncoderProbeModel, augmentasi, & FastAPI
 │   └── test_stereo_mixer.py         # Unit test DSP stereo renderer
 ├── wadidaw/
-│   ├── app/                         # Pipeline inferensi & UI Streamlit
-│   ├── data/                        # Modul MUSDB18-HQ, fitur log-mel, prompt, Dataset
-│   ├── models/                      # Implementasi M1, M2, M3, M4, M5
+│   ├── api/                         # Backend REST API FastAPI
+│   ├── app/                         # Pipeline inferensi multimodal & safety limiter
+│   ├── data/                        # Modul MUSDB18-HQ, fitur, prompt, augmentasi
+│   ├── models/                      # EncoderProbeModel (AST+IndoBERT) & model M1–M5
 │   ├── training/                    # Trainer & evaluator (parameter, spektral, teks)
 │   └── stereo_mixer.py              # Differentiable W3C stereo renderer
-├── dokumentasi.md                   # Dokumen perencanaan & spesifikasi proyek
 └── requirements.txt
 ```
 
@@ -233,7 +241,12 @@ python -m scripts.merge_main_results \
 
 > i️ `--yamnet` (atau `--panns`) mengganti manifest ke `*_yamnet_samples.json` / `*_panns_samples.json` dan memilih backend audio yang sesuai. `--m2-backend {yamnet,panns,cnn14}` bisa memaksa backend tertentu; `cnn14` tetap tersedia sebagai fallback tanpa cache (backbone CNN14-style frozen pada log-mel).
 
-### 5. Menjalankan Aplikasi Deployment Lokal (Streamlit)
+### 5. Menjalankan Aplikasi Deployment Lokal (React + FastAPI)
 ```bash
-streamlit run app/streamlit_app.py
+# Terminal 1: Backend FastAPI
+uvicorn wadidaw.api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2: Frontend React + Vite
+cd frontend && npm install && npm run dev
 ```
+Lihat panduan lengkap di [docs/how_to_deploy.md](docs/how_to_deploy.md).
