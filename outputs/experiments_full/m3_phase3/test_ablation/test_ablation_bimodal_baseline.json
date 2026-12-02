@@ -1,0 +1,168 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "name": "Bimodal Baseline (Default Params)",
+  "encoder": "ast",
+  "mode": "bimodal",
+  "params": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001,
+    "lr_text": 0.0001,
+    "text_hidden": 128
+  },
+  "n_seeds": 3,
+  "seeds": [
+    42,
+    123,
+    2026
+  ],
+  "source_stage": "baseline",
+  "validation": {
+    "mae_db_mean": 2.251,
+    "mae_db_std": 0.0708,
+    "rmse_db_mean": 2.7821,
+    "rmse_db_std": 0.2322,
+    "r2_mean": 0.678,
+    "r2_std": 0.055,
+    "band_mae_db_mean": 1.3684,
+    "band_mae_db_std": 0.0162,
+    "band_mse_norm_mean": 0.021,
+    "band_mse_norm_std": 0.0025,
+    "log_spectral_distance_db_mean": 1.6711,
+    "log_spectral_distance_db_std": 0.0247,
+    "success_rate_1db_mean": 10.46,
+    "success_rate_1db_std": 6.5852,
+    "balance_mae_db_mean": 2.2552,
+    "balance_mae_db_std": 0.0706,
+    "intent_direction_acc_mean": 42.87,
+    "intent_direction_acc_std": 5.7857,
+    "instruction_adherence_mean": 7.6433,
+    "instruction_adherence_std": 6.9001,
+    "mae_per_stem_db": {
+      "vocals": {
+        "mean": 2.1681,
+        "std": 0.1025
+      },
+      "drums": {
+        "mean": 2.2389,
+        "std": 0.0337
+      },
+      "bass": {
+        "mean": 1.925,
+        "std": 0.0918
+      },
+      "other": {
+        "mean": 2.6721,
+        "std": 0.0597
+      }
+    }
+  },
+  "test_human": {
+    "mae_db_mean": 2.1415,
+    "mae_db_std": 0.0441,
+    "rmse_db_mean": 2.6449,
+    "rmse_db_std": 0.1898,
+    "r2_mean": 0.6555,
+    "r2_std": 0.0505,
+    "band_mae_db_mean": 1.3145,
+    "band_mae_db_std": 0.0487,
+    "band_mse_norm_mean": 0.0198,
+    "band_mse_norm_std": 0.0034,
+    "log_spectral_distance_db_mean": 1.5877,
+    "log_spectral_distance_db_std": 0.0631,
+    "success_rate_1db_mean": 11.1667,
+    "success_rate_1db_std": 4.9385,
+    "balance_mae_db_mean": 2.1512,
+    "balance_mae_db_std": 0.0447,
+    "intent_direction_acc_mean": 43.4133,
+    "intent_direction_acc_std": 6.9026,
+    "instruction_adherence_mean": 6.8333,
+    "instruction_adherence_std": 5.1694,
+    "mae_per_stem_db": {
+      "vocals": {
+        "mean": 2.2768,
+        "std": 0.2883
+      },
+      "drums": {
+        "mean": 1.9663,
+        "std": 0.185
+      },
+      "bass": {
+        "mean": 1.9436,
+        "std": 0.0848
+      },
+      "other": {
+        "mean": 2.3792,
+        "std": 0.0128
+      }
+    }
+  },
+  "test_synthetic": {
+    "mae_db_mean": 2.2119,
+    "mae_db_std": 0.0141,
+    "rmse_db_mean": 2.7211,
+    "rmse_db_std": 0.1204,
+    "r2_mean": 0.6658,
+    "r2_std": 0.03,
+    "band_mae_db_mean": 1.3711,
+    "band_mae_db_std": 0.0559,
+    "band_mse_norm_mean": 0.0209,
+    "band_mse_norm_std": 0.0012,
+    "log_spectral_distance_db_mean": 1.6703,
+    "log_spectral_distance_db_std": 0.0307,
+    "success_rate_1db_mean": 11.87,
+    "success_rate_1db_std": 6.1174,
+    "balance_mae_db_mean": 2.2162,
+    "balance_mae_db_std": 0.0143,
+    "intent_direction_acc_mean": 43.6667,
+    "intent_direction_acc_std": 8.8259,
+    "instruction_adherence_mean": 8.0167,
+    "instruction_adherence_std": 6.1492,
+    "mae_per_stem_db": {
+      "vocals": {
+        "mean": 2.1678,
+        "std": 0.0946
+      },
+      "drums": {
+        "mean": 2.1487,
+        "std": 0.1348
+      },
+      "bass": {
+        "mean": 1.8916,
+        "std": 0.0542
+      },
+      "other": {
+        "mean": 2.6396,
+        "std": 0.0489
+      }
+    }
+  },
+  "per_seed": [
+    {
+      "seed": 42,
+      "best_epoch": 3,
+      "train_sec": 5608.1,
+      "checkpoint": null,
+      "val_mae_db": 2.2125,
+      "test_human_mae_db": 2.126,
+      "test_synthetic_mae_db": 2.231
+    },
+    {
+      "seed": 123,
+      "best_epoch": 2,
+      "train_sec": 5623.7,
+      "checkpoint": null,
+      "val_mae_db": 2.1903,
+      "test_human_mae_db": 2.0969,
+      "test_synthetic_mae_db": 2.2075
+    },
+    {
+      "seed": 2026,
+      "best_epoch": 4,
+      "train_sec": 5609.4,
+      "checkpoint": null,
+      "val_mae_db": 2.3503,
+      "test_human_mae_db": 2.2015,
+      "test_synthetic_mae_db": 2.1973
+    }
+  ]
+}

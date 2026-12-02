@@ -1,0 +1,193 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "encoder": "ast",
+  "mode": "bimodal",
+  "seed": 2026,
+  "member": 3,
+  "env": {
+    "env": "colab",
+    "torch": "2.14.1+cu130",
+    "device": "cuda",
+    "gpu": "NVIDIA L4",
+    "vram_gb": 23.7
+  },
+  "trainable_params": 210861189,
+  "train_sec": 5609.4,
+  "epochs_run": 5,
+  "best_epoch": 4,
+  "validation": {
+    "sample_count": 1600,
+    "mae_db": 2.3503,
+    "rmse_db": 3.1105,
+    "bias_db": -0.0184,
+    "max_error_db": 9.3578,
+    "r2": 0.6002,
+    "pearson_r": 0.7959,
+    "spearman_rho": 0.7681,
+    "success_rate_1db": 19.75,
+    "mae_per_stem_db": {
+      "vocals": 2.3037,
+      "drums": 2.2865,
+      "bass": 2.0548,
+      "other": 2.7564
+    },
+    "rmse_per_stem_db": {
+      "vocals": 3.0344,
+      "drums": 2.9833,
+      "bass": 2.6556,
+      "other": 3.6799
+    },
+    "band_mae_db": 1.3571,
+    "band_mse_norm": 0.024495,
+    "worst_band_error_db": 2.4682,
+    "log_spectral_distance_db": 1.6998,
+    "success_rate_band_001": 42.75,
+    "balance_mae_db": 2.3542,
+    "intent_direction_acc": 50.83,
+    "instruction_adherence": 17.19
+  },
+  "test_human": {
+    "sample_count": 200,
+    "mae_db": 2.2015,
+    "rmse_db": 2.9133,
+    "bias_db": 0.0006,
+    "max_error_db": 8.5252,
+    "r2": 0.5842,
+    "pearson_r": 0.781,
+    "spearman_rho": 0.7526,
+    "success_rate_1db": 18.0,
+    "mae_per_stem_db": {
+      "vocals": 2.6757,
+      "drums": 1.7062,
+      "bass": 2.0627,
+      "other": 2.3613
+    },
+    "rmse_per_stem_db": {
+      "vocals": 3.4589,
+      "drums": 2.2021,
+      "bass": 2.5525,
+      "other": 3.2591
+    },
+    "band_mae_db": 1.3765,
+    "band_mse_norm": 0.024451,
+    "worst_band_error_db": 2.4027,
+    "log_spectral_distance_db": 1.6723,
+    "success_rate_band_001": 43.5,
+    "balance_mae_db": 2.2122,
+    "intent_direction_acc": 52.62,
+    "instruction_adherence": 14.0
+  },
+  "test_synthetic": {
+    "sample_count": 4000,
+    "mae_db": 2.1973,
+    "rmse_db": 2.8911,
+    "bias_db": -0.0071,
+    "max_error_db": 9.2966,
+    "r2": 0.6235,
+    "pearson_r": 0.8037,
+    "spearman_rho": 0.7775,
+    "success_rate_1db": 20.5,
+    "mae_per_stem_db": {
+      "vocals": 2.2925,
+      "drums": 1.9581,
+      "bass": 1.9682,
+      "other": 2.5705
+    },
+    "rmse_per_stem_db": {
+      "vocals": 3.045,
+      "drums": 2.5597,
+      "bass": 2.5346,
+      "other": 3.3443
+    },
+    "band_mae_db": 1.2985,
+    "band_mse_norm": 0.022304,
+    "worst_band_error_db": 2.3695,
+    "log_spectral_distance_db": 1.6389,
+    "success_rate_band_001": 46.02,
+    "balance_mae_db": 2.2009,
+    "intent_direction_acc": 55.86,
+    "instruction_adherence": 16.57
+  },
+  "checkpoint": null,
+  "history": [
+    {
+      "epoch": 1,
+      "epoch_sec": 1073.9,
+      "val_mae_db": 2.3516,
+      "val_rmse_db": 2.846,
+      "val_band_mae_db": 1.384,
+      "val_balance_mae_db": 2.3546,
+      "val_success_1db": 5.12,
+      "val_adherence": 2.94
+    },
+    {
+      "epoch": 2,
+      "epoch_sec": 1069.2,
+      "val_mae_db": 2.3763,
+      "val_rmse_db": 2.9089,
+      "val_band_mae_db": 1.4211,
+      "val_balance_mae_db": 2.3799,
+      "val_success_1db": 9.62,
+      "val_adherence": 6.56
+    },
+    {
+      "epoch": 3,
+      "epoch_sec": 1068.4,
+      "val_mae_db": 2.3619,
+      "val_rmse_db": 2.9888,
+      "val_band_mae_db": 1.3657,
+      "val_balance_mae_db": 2.3653,
+      "val_success_1db": 13.69,
+      "val_adherence": 13.38
+    },
+    {
+      "epoch": 4,
+      "epoch_sec": 1068.1,
+      "val_mae_db": 2.3503,
+      "val_rmse_db": 3.1105,
+      "val_band_mae_db": 1.3571,
+      "val_balance_mae_db": 2.3542,
+      "val_success_1db": 19.75,
+      "val_adherence": 17.19
+    },
+    {
+      "epoch": 5,
+      "epoch_sec": 1068.9,
+      "val_mae_db": 2.3745,
+      "val_rmse_db": 3.0225,
+      "val_band_mae_db": 1.3954,
+      "val_balance_mae_db": 2.3789,
+      "val_success_1db": 16.69,
+      "val_adherence": 16.19
+    }
+  ],
+  "cache_key_payload": {
+    "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+    "encoder": "ast",
+    "mode": "bimodal",
+    "seed": 2026,
+    "max_epochs": 5,
+    "patience": 3,
+    "all_hyperparams": {
+      "lr_audio": 0.0001,
+      "wd_audio": 0.0001,
+      "dropout_audio": 0.1,
+      "lr_text": 0.0001,
+      "wd_text": 0.0001,
+      "dropout_text": 0.15,
+      "text_hidden": 128,
+      "text_model": "indobenchmark/indobert-base-p1",
+      "d_model": 128,
+      "lr_head": 0.001,
+      "wd_head": 0.0001,
+      "eta_min": 1e-06,
+      "grad_clip": 1.0,
+      "effective_batch": 16,
+      "aux_lambda": [
+        0.1,
+        0.1
+      ]
+    }
+  },
+  "cache_key_hash": "863fb0601aac6a1d"
+}
