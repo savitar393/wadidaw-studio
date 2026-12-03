@@ -42,76 +42,206 @@ EQ_TONE_PROFILES: dict[str, tuple[float, float, float]] = {
 EQ_TONE_NAMES: tuple[str, ...] = tuple(EQ_TONE_PROFILES.keys())
 NON_NEUTRAL_TONES: tuple[str, ...] = tuple(k for k in EQ_TONE_NAMES if k != "neutral")
 
-# Strictly split-disjoint semantic tonal descriptor phrases in Indonesian.
+# Strictly split-disjoint semantic tonal descriptor phrases in natural Indonesian studio language.
 EQ_TONE_PHRASES: dict[str, dict[str, tuple[str, ...]]] = {
     "train": {
-        "warm": ("terasa hangat", "lebih hangat", "berkarakter hangat"),
-        "bright_crisp": ("lebih cerah", "lebih jernih", "terasa crisp"),
-        "clean_unmuddy": ("tidak mendem", "lebih bersih", "kurangi kesan mendem"),
-        "thick_round": ("lebih tebal", "terasa bulat", "lebih nendang di bawah"),
-        "vocal_presence": ("lebih hadir di tengah", "lebih fokus di mid", "artikulasi lebih jelas"),
-        "smooth_soft": ("lebih lembut di atas", "tidak tajam", "lebih halus"),
-        "neutral": ("tone netral", "warna suara natural", "EQ tetap rata"),
+        "warm": (
+            "terasa hangat",
+            "lebih hangat",
+            "berkarakter hangat",
+            "dibuat hangat",
+            "bernuansa hangat",
+            "kesan hangat",
+            "lebih warm",
+            "warna suara hangat",
+        ),
+        "bright_crisp": (
+            "lebih cerah",
+            "lebih jernih",
+            "terasa crisp",
+            "lebih berkilau",
+            "lebih renyah",
+            "lebih terang di atas",
+            "jernih dan terbuka",
+            "kesan lebih bening",
+        ),
+        "clean_unmuddy": (
+            "tidak mendem",
+            "lebih bersih",
+            "kurangi kesan mendem",
+            "bersihkan area keruh",
+            "bebas mendem",
+            "lebih rapi dan bersih",
+            "hilangkan kesan berat",
+            "kurangi suara keruh",
+        ),
+        "thick_round": (
+            "lebih tebal",
+            "terasa bulat",
+            "lebih padat berisi",
+            "lebih penuh dan bulat",
+            "lebih nendang di bawah",
+            "berbobot tebal",
+            "lebih kokoh berisi",
+            "terasa penuh mantap",
+        ),
+        "vocal_presence": (
+            "lebih hadir di tengah",
+            "lebih fokus di mid",
+            "artikulasi lebih jelas",
+            "midrange lebih tegas",
+            "fokus mid lebih kentara",
+            "kejelasan tengah ditingkatkan",
+            "detail tengah lebih jelas",
+            "karakter mid lebih menonjol",
+        ),
+        "smooth_soft": (
+            "lebih lembut di atas",
+            "tidak tajam",
+            "lebih halus di treble",
+            "tidak menusuk telinga",
+            "ujung atas lebih kalem",
+            "redam ketajaman atas",
+            "lebih halus tanpa desis",
+            "nada tinggi lebih lembut",
+        ),
+        "neutral": (
+            "tone netral",
+            "warna suara natural",
+            "EQ tetap rata",
+            "dibiarkan alami",
+            "tanpa ubah warna suara",
+            "karakter EQ standar",
+        ),
     },
     "validation": {
-        "warm": ("bernuansa hangat", "terdengar lebih warm", "punya kehangatan alami"),
-        "bright_crisp": ("terdengar lebih berkilau", "lebih terang di atas", "kesan lebih bening"),
-        "clean_unmuddy": ("bebas kesan menggumpal", "lebih rapi tanpa keruh", "hilangkan rasa berat"),
-        "thick_round": ("berbobot padat", "terdengar berisi penuh", "lebih kokoh di rendah"),
-        "vocal_presence": ("lebih menonjol di rentang tengah", "karakter mid dipertegas", "detail tengah lebih kentara"),
-        "smooth_soft": ("lebih teduh tanpa desis", "ujung atas diperhalus", "terdengar empuk"),
-        "neutral": ("tanpa ubah warna nada", "karakter frekuensi dibiarkan asli", "spektrum tetap apa adanya"),
+        "warm": (
+            "terdengar lebih hangat",
+            "punya kehangatan alami",
+            "diberi sentuhan hangat",
+            "terasa warm dan ramah",
+        ),
+        "bright_crisp": (
+            "terdengar lebih cerah",
+            "dibuat lebih jernih dan crisp",
+            "lebih terang berkilau",
+            "kesan lebih renyah di atas",
+        ),
+        "clean_unmuddy": (
+            "dirapikan biar tidak mendem",
+            "dibersihkan dari kesan keruh",
+            "lebih bersih tanpa gumpalan",
+            "hilangkan rasa mendem",
+        ),
+        "thick_round": (
+            "dibuat lebih bulat dan tebal",
+            "bobot suara lebih padat",
+            "terdengar lebih berisi dan penuh",
+            "lebih tebal mantap di bawah",
+        ),
+        "vocal_presence": (
+            "area tengah dibuat lebih tegas",
+            "artikulasi suara lebih hadir",
+            "rentang mid diperjelas",
+            "fokus midrange lebih maju",
+        ),
+        "smooth_soft": (
+            "sisi atas dibuat lebih lembut",
+            "dihaluskan agar tidak menusuk",
+            "treble dibuat lebih kalem",
+            "lebih teduh dan tidak tajam",
+        ),
+        "neutral": (
+            "warna nada tetap netral",
+            "EQ dibiarkan apa adanya",
+            "tanpa perubahan tonal",
+            "spektrum dijaga natural",
+        ),
     },
     "test": {
-        "warm": ("kesan analog hangat", "nada terasa lebih ramah hangat", "warna suara menghangat"),
-        "bright_crisp": ("lebih tajam bening di treble", "nuansa udara lebih terbuka", "suara lebih mengilap"),
-        "clean_unmuddy": ("bersihkan area bawah yang keruh", "lebih lega tanpa bunyi mengendap", "jauh lebih bening dari mendem"),
-        "thick_round": ("terasa lebih gemuk dan mantap", "bobot low lebih berisi", "karakter lebih penuh padat"),
-        "vocal_presence": ("vokal atau tubuh tengah lebih tegas", "kejelasan midrange ditingkatkan", "pusat suara lebih ke depan"),
-        "smooth_soft": ("redam sisi atas agar tidak menusuk", "nada tinggi dibuat kalem", "lebih jinak di frekuensi atas"),
-        "neutral": ("biarkan warna frekuensi seimbang", "tidak perlu ubah EQ", "spektrum dibiarkan standar"),
+        "warm": (
+            "karakter dibuat hangat alami",
+            "suara terasa lebih hangat",
+            "kesan analog yang hangat",
+            "nada dibuat lebih warm",
+        ),
+        "bright_crisp": (
+            "dibuat lebih berkilau jernih",
+            "nuansa atas lebih terbuka cerah",
+            "terdengar lebih bening crisp",
+            "sisi tinggi lebih terang renyah",
+        ),
+        "clean_unmuddy": (
+            "bersihkan bagian bawah yang mendem",
+            "lebih lega dan tidak keruh",
+            "rapikan supaya jauh dari mendem",
+            "dibuat bersih tanpa suara berat",
+        ),
+        "thick_round": (
+            "dibuat lebih penuh dan padat",
+            "karakter lebih gemuk bulat",
+            "bobot bawah terasa lebih tebal",
+            "suara lebih kokoh dan berisi",
+        ),
+        "vocal_presence": (
+            "pertegas detail di rentang tengah",
+            "kejernihan midrange lebih menonjol",
+            "bagian mid dibuat lebih hadir",
+            "artikulasi tengah lebih mantap",
+        ),
+        "smooth_soft": (
+            "redam sisi tinggi agar lebih halus",
+            "ujung treble dibuat lebih lembut",
+            "nada atas lebih jinak tidak tajam",
+            "karakter atas lebih halus empuk",
+        ),
+        "neutral": (
+            "biarkan warna frekuensi tetap rata",
+            "tidak perlu ubah EQ",
+            "tonalitas tetap seimbang asli",
+            "spektrum dibiarkan netral",
+        ),
     },
 }
 
-# Strictly split-disjoint band names for explicit band-level adjustments.
+# Strictly split-disjoint natural band names for explicit band-level adjustments.
 EQ_BAND_LABELS: dict[str, dict[int, tuple[str, ...]]] = {
     "train": {
-        0: ("low", "area bass bawah", "frekuensi rendah"),
-        1: ("mid", "area tengah", "frekuensi tengah"),
-        2: ("high", "treble", "frekuensi tinggi"),
+        0: ("low", "frekuensi rendah", "area bawah", "area low", "bagian bawah", "sisi bawah", "low-end"),
+        1: ("mid", "midrange", "area tengah", "frekuensi tengah", "bagian tengah", "area mid", "sektor tengah"),
+        2: ("high", "treble", "frekuensi tinggi", "nada tinggi", "sisi atas", "ujung atas", "area high"),
     },
     "validation": {
-        0: ("nada rendah", "bagian sub-low", "sisi bawah"),
-        1: ("rentang mid", "sektor midrange", "bagian tengah"),
-        2: ("nada tinggi", "ujung treble", "sisi atas"),
+        0: ("nada rendah", "rentang low", "bagian low", "frekuensi bawah"),
+        1: ("rentang mid", "sektor midrange", "bagian mid", "frekuensi mid"),
+        2: ("rentang high", "ujung treble", "bagian treble", "frekuensi atas"),
     },
     "test": {
-        0: ("spektrum bawah", "jalur low-end", "pita rendah"),
-        1: ("spektrum tengah", "pita midrange", "tubuh mid"),
-        2: ("spektrum atas", "pita high", "wilayah atas"),
+        0: ("jalur low-end", "spektrum rendah", "rentang bawah", "sisi low"),
+        1: ("spektrum tengah", "rentang midrange", "jalur mid", "sisi tengah"),
+        2: ("spektrum atas", "rentang treble", "sisi tinggi", "jalur high"),
     },
 }
 
-# Split-disjoint directional band-adjustment phrases mapped to raw band delta (dB)
-# before 3-band zero-mean centering.
+# Split-disjoint natural directional verbs and intensities mapped to raw band delta (dB).
 EQ_BAND_ADJ_PHRASES: dict[str, dict[int, tuple[str, ...]]] = {
     "train": {
-        4: ("naikkan cukup kuat", "angkat tegas", "tambah banyak"),
-        2: ("sedikit dinaikkan", "tambah tipis", "angkat sedikit"),
-        -2: ("sedikit dikurangi", "potong tipis", "turunkan sedikit"),
-        -4: ("kurangi cukup banyak", "potong kuat", "tekan lebih dalam"),
+        4: ("naikkan cukup kuat", "angkat tegas", "tambah cukup banyak", "perkuat signifikan", "dorong kuat", "perbesar mantap"),
+        2: ("sedikit dinaikkan", "tambah tipis", "angkat sedikit", "naikkan sedikit", "beri tambahan ringan", "dorong tipis"),
+        -2: ("sedikit dikurangi", "potong tipis", "turunkan sedikit", "kurangi sedikit", "pangkas tipis", "redam ringan"),
+        -4: ("kurangi cukup banyak", "potong kuat", "potong cukup dalam", "tekan lebih dalam", "pangkas signifikan", "turunkan cukup jauh"),
     },
     "validation": {
-        4: ("dorong cukup tinggi", "perkuat signifikan", "besarkan jelas"),
-        2: ("beri dorongan ringan", "perkuat sedikit", "naikkan ringan"),
-        -2: ("redam tipis", "kurangi ringan", "pangkas sedikit"),
-        -4: ("redam cukup dalam", "pangkas tegas", "kecilkan signifikan"),
+        4: ("dorong cukup tinggi", "naikkan dengan tegas", "tambah kuat", "perbesar cukup banyak"),
+        2: ("beri dorongan tipis", "perkuat sedikit", "naikkan tipis", "tambah sedikit saja"),
+        -2: ("redam tipis", "kurangi ringan", "pangkas sedikit", "turunkan tipis"),
+        -4: ("redam cukup dalam", "pangkas tegas", "kurangi signifikan", "potong cukup kuat"),
     },
     "test": {
-        4: ("angkat dominan", "tingkatkan maksimal", "perbesar kuat"),
-        2: ("angkat halus", "tingkatkan ringan", "beri sedikit tambahan"),
-        -2: ("tahan tipis", "turunkan ringan", "sedikit dipangkas"),
-        -4: ("potong signifikan", "tahan cukup jauh", "turunkan drastis"),
+        4: ("angkat cukup kuat", "tingkatkan signifikan", "perbesar dengan tegas", "naikkan mantap"),
+        2: ("angkat ringan", "tingkatkan tipis", "beri sedikit tambahan", "tambah ringan"),
+        -2: ("tahan tipis", "turunkan ringan", "sedikit dipangkas", "kurangi tipis"),
+        -4: ("potong signifikan", "turunkan cukup dalam", "kurangi cukup kuat", "redam tegas"),
     },
 }
 
@@ -121,6 +251,8 @@ EQ_SENTENCE_FRAMES: dict[str, tuple[str, ...]] = {
         "atur EQ agar {clauses}",
         "sesuaikan warna suara supaya {clauses}",
         "tolong olah tone dengan {clauses}",
+        "bikin karakter mix dengan {clauses}",
+        "buat {clauses}",
     ),
     "validation": (
         "bentuk karakter tonal agar {clauses}",
@@ -306,7 +438,14 @@ def _render_eq_prompt_for_split(
                 g_word = g_choices[int(rng.integers(len(g_choices)))]
                 clauses.append(f"{s_word} {g_word} dengan {b_word} {a_word}")
             else:
-                clauses.append(f"{b_word} pada {s_word} {a_word}")
+                # Vary Indonesian word order (band-first vs verb-first vs stem-first)
+                style_r = float(rng.random())
+                if style_r < 0.40:
+                    clauses.append(f"{b_word} pada {s_word} {a_word}")
+                elif style_r < 0.75:
+                    clauses.append(f"{a_word} {b_word} pada {s_word}")
+                else:
+                    clauses.append(f"{s_word} {a_word} bagian {b_word}")
             tags.append(f"{stem_name}:b{band_idx}:{delta:+d}")
 
     # Optionally mention 1 untouched stem as gain-only or neutral EQ to reflect real prompts

@@ -1,14 +1,15 @@
-"""Training and evaluation script for Stage 2 Text-Guided 3-Band EQ (`EQProbeModel`).
+"""Training and evaluation script for Stage 2 Text-Guided 3-Band EQ v2 (`EQProbeModel`).
 
-Supports pluggable audio encoders (`spectral_cnn`, `clap_htsat`, `ast`) paired with
-fine-tuned IndoBERT (`indobenchmark/indobert-base-p1`), optimized for Google Colab NVIDIA L4:
-- Reuses existing `data/cache/waveform16k` (1,500 MUSDB18-HQ excerpts) and exact 80/20/50 song splits.
-- GPU-vectorized dynamic 3-band RBJ EQ perturbation (`apply_3band_eq_fft_torch`) per epoch.
-- Leak-free compositional Indonesian EQ prompt augmentation (`EQHoldoutGuard`) with ~22% neutral
-  gain-only negative prompts to prevent tonal hallucination.
-- Writes outputs cleanly into `outputs/eq/<encoder>/` without touching `outputs/production/` or
-  `outputs/experiments_full/`.
-- Supports `--resume`, auto-OOM batch retry (`16 -> 8 -> 4 -> 2`), and Google Drive backup sync.
+Implements the combined well-posed EQ v2 formulation (Solution 1 + Solution 2):
+- Computes per-stem studio spectral reference statistics `(ref_mean, ref_std)` STRICTLY from
+  the `train` split (80 train songs, zero data leakage).
+- Uses dynamic GPU-vectorized 3-band RBJ perturbations (`e0_db`) purely as audio data
+  augmentation, then measures the exact observable 3-band profile `B_true` of the perturbed
+  input audio (eliminating the ill-posed unobservable target noise from v1).
+- Trains `EQProbeModel` with clean high-SNR supervision (`lambda_tau=1.0`, `lambda_band=0.5`,
+  `lambda_spec=0.15`) and a differentiable spectral safety guardrail (`guardrail_sigma=2.5`).
+- Supports pluggable audio encoders (`spectral_cnn`, `clap_htsat`, `ast`), `--resume`,
+  auto-OOM retry, Drive backup sync, and isolated output under `outputs/eq_v2/<encoder>/`.
 """
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ import gc
 import json
 import math
 import os
-import random
 import shutil
 import time
 from pathlib import Path
@@ -43,10 +43,17 @@ from wadidaw.data.features import BAND_EDGES_HZ, SAMPLE_RATE_MODEL
 from wadidaw.data.musdb import ROOT
 from wadidaw.data.prompts import STEM_NAMES
 from wadidaw.dsp_eq import (
+    DEFAULT_AUTO_TONE_GAMMA,
+    DEFAULT_GUARDRAIL_SIGMA,
     EQ_BAND_NAMES,
+    MIN_REF_STD_DB,
     N_EQ_BANDS,
     apply_3band_eq_fft_torch,
+    center_eq_bands_np,
     compute_3band_eq_transfer_torch,
+    compute_3band_profile_np,
+    compute_3band_profile_torch,
+    compute_eq_v2_target_torch,
 )
 from wadidaw.models.eq_probe import (
     DEFAULT_CLAP_MODEL,
@@ -67,9 +74,9 @@ from scripts.train_production_ast import (
 )
 
 
-DEFAULT_EQ_OUT_ROOT = ROOT / "outputs" / "eq"
-DEFAULT_EQ_MANIFEST_DIR = ROOT / "data" / "cache" / "eq_prompts_v1"
-EQ_PROTOCOL_VERSION = "eq_3band_stage1_v1"
+DEFAULT_EQ_OUT_ROOT = ROOT / "outputs" / "eq_v2"
+DEFAULT_EQ_MANIFEST_DIR = ROOT / "data" / "cache" / "eq_prompts_v2"
+EQ_PROTOCOL_VERSION = "eq_3band_stage1_v2"
 
 
 def ensure_eq_manifests(
@@ -80,7 +87,7 @@ def ensure_eq_manifests(
     seed: int = 2026,
     overwrite: bool = False,
 ) -> dict[str, Path]:
-    """Build or load leak-free EQ split manifests inheriting exact 80/20/50 song splits."""
+    """Build or load leak-free EQ v2 split manifests inheriting exact 80/20/50 song splits."""
     eq_manifest_dir.mkdir(parents=True, exist_ok=True)
     paths = {
         "train": eq_manifest_dir / "train_eq_samples.json",
@@ -116,13 +123,40 @@ def ensure_eq_manifests(
     return paths
 
 
-class EQWaveformDataset(Dataset):
-    """Clean 16 kHz stem waveform + Indonesian EQ prompt dataset with dynamic train augmentation.
+def compute_train_reference_stats(
+    train_records: Sequence[Mapping[str, Any]],
+    waveform_dir: Path,
+    *,
+    sample_rate: int = SAMPLE_RATE_MODEL,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute per-stem studio 3-band spectral `(mean, std)` strictly over unique `train` excerpts."""
+    per_stem_profiles: list[list[np.ndarray]] = [[] for _ in range(4)]
+    seen_aps: set[str] = set()
 
-    Returns clean waveforms (`waveform_clean`) alongside `e0_db`, `tau_target`, and `eq_target`;
-    the training/evaluation loop applies `apply_3band_eq_fft_torch(waveform_clean, e0_db)` in a
-    single vectorized GPU batch for maximum throughput on Colab L4.
-    """
+    for rec in train_records:
+        ap = str(rec["audio_path"])
+        if ap in seen_aps:
+            continue
+        seen_aps.add(ap)
+        wf = np.load(waveform_path_for(ap, waveform_dir)).astype(np.float32)
+        mask = np.asarray(rec.get("active_mask", [True] * 4), dtype=bool)
+        prof = compute_3band_profile_np(wf, sample_rate=sample_rate)  # (4, 3)
+        for s_idx in range(4):
+            if mask[s_idx]:
+                per_stem_profiles[s_idx].append(prof[s_idx])
+
+    ref_mean = np.zeros((4, N_EQ_BANDS), dtype=np.float32)
+    ref_std = np.full((4, N_EQ_BANDS), 4.0, dtype=np.float32)
+    for s_idx in range(4):
+        if per_stem_profiles[s_idx]:
+            stacked = np.stack(per_stem_profiles[s_idx], axis=0)
+            ref_mean[s_idx] = center_eq_bands_np(np.mean(stacked, axis=0))
+            ref_std[s_idx] = np.maximum(np.std(stacked, axis=0), MIN_REF_STD_DB).astype(np.float32)
+    return ref_mean, ref_std
+
+
+class EQWaveformDataset(Dataset):
+    """Clean 16 kHz stem waveform + Indonesian EQ prompt dataset with dynamic augmentation."""
 
     def __init__(
         self,
@@ -166,7 +200,6 @@ class EQWaveformDataset(Dataset):
         prompt_type = str(rec.get("prompt_type", "eq_only"))
         tau_target = np.asarray(rec["tau_target"], dtype=np.float32)
         e0_db = np.asarray(rec["e0_db"], dtype=np.float32)
-        eq_target = np.asarray(rec["eq_target"], dtype=np.float32)
 
         if self.is_train and (self.aug_prompt_prob > 0.0 or self.dynamic_e0):
             rng = np.random.default_rng(self.base_seed * 1_000_003 + self.epoch * 97_531 + index)
@@ -180,15 +213,10 @@ class EQWaveformDataset(Dataset):
 
             if self.dynamic_e0:
                 e0_db = sample_valid_e0_db(mask, rng, tau_target=tau_target)
+            if augmented_prompt or self.dynamic_e0:
                 targets = compute_eq_targets(tau_target, e0_db, mask)
                 tau_target = targets["tau_target"]
                 e0_db = targets["e0_db"]
-                eq_target = targets["eq_target"]
-            elif augmented_prompt:
-                targets = compute_eq_targets(tau_target, e0_db, mask)
-                tau_target = targets["tau_target"]
-                e0_db = targets["e0_db"]
-                eq_target = targets["eq_target"]
 
         wf_raw = self._wf_cache[ap] if ap in self._wf_cache else np.load(waveform_path_for(ap, self.waveform_cache_dir))
         return {
@@ -199,7 +227,6 @@ class EQWaveformDataset(Dataset):
             "prompt_type": prompt_type,
             "tau_target": torch.from_numpy(tau_target),
             "e0_db": torch.from_numpy(e0_db),
-            "eq_target": torch.from_numpy(eq_target),
             "active_mask": torch.from_numpy(mask),
         }
 
@@ -210,17 +237,24 @@ def evaluate_eq_model(
     loader: DataLoader,
     *,
     device: torch.device,
+    auto_tone_gamma: float = DEFAULT_AUTO_TONE_GAMMA,
+    guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
     sample_rate: int = SAMPLE_RATE_MODEL,
 ) -> dict[str, Any]:
-    """Evaluate `EQProbeModel` on EQ accuracy, branch diagnostics, neutral leakage, and spectral LSD."""
+    """Evaluate `EQProbeModel` v2 transparently across EQ, prompt tau, audio band profile, and safety."""
     model.eval()
+    ref_mean = model.ref_mean.to(device=device, dtype=torch.float32)
+    ref_std = model.ref_std.to(device=device, dtype=torch.float32)
 
     eq_preds: list[np.ndarray] = []
     eq_trues: list[np.ndarray] = []
+    eq_prompt_only_preds: list[np.ndarray] = []
+    eq_prompt_only_trues: list[np.ndarray] = []
     tau_preds: list[np.ndarray] = []
     tau_trues: list[np.ndarray] = []
-    dev_preds: list[np.ndarray] = []
-    e0_trues: list[np.ndarray] = []
+    band_preds: list[np.ndarray] = []
+    band_trues: list[np.ndarray] = []
+    guard_hits: list[np.ndarray] = []
     masks_list: list[np.ndarray] = []
     prompt_types: list[str] = []
     lsd_values: list[float] = []
@@ -229,17 +263,54 @@ def evaluate_eq_model(
         wf_clean = batch["waveform_clean"].to(device=device, dtype=torch.float32)
         e0_db = batch["e0_db"].to(device=device, dtype=torch.float32)
         tau_true = batch["tau_target"].to(device=device, dtype=torch.float32)
-        eq_true = batch["eq_target"].to(device=device, dtype=torch.float32)
         mask = batch["active_mask"].to(device=device)
+        m_3d = mask.float().unsqueeze(-1)
 
         audio_in = apply_3band_eq_fft_torch(wf_clean, e0_db, sample_rate=sample_rate)
-        out = model(audio_in, batch["prompt"], active_mask=mask, clamp_output=True)
+        band_true = compute_3band_profile_torch(audio_in, sample_rate=sample_rate) * m_3d
+        eq_true = compute_eq_v2_target_torch(
+            tau_true,
+            band_true,
+            ref_mean,
+            ref_std,
+            active_mask=mask,
+            auto_tone_gamma=auto_tone_gamma,
+            guardrail_sigma=guardrail_sigma,
+        )
+        eq_true_prompt_only = compute_eq_v2_target_torch(
+            tau_true,
+            band_true,
+            ref_mean,
+            ref_std,
+            active_mask=mask,
+            auto_tone_gamma=0.0,
+            guardrail_sigma=guardrail_sigma,
+        )
 
+        out = model(
+            audio_in,
+            batch["prompt"],
+            active_mask=mask,
+            auto_tone_gamma=auto_tone_gamma,
+            guardrail_sigma=guardrail_sigma,
+            clamp_output=True,
+        )
         eq_pred = out["eq_pred"].float()
+        eq_raw_pred = out["eq_raw_pred"].float()
         tau_pred = out["tau_pred"].float()
-        dev_pred = out["dev_pred"].float()
+        band_pred = out["band_profile_pred"].float()
 
-        # 8-band spectral Log-Spectral Distance (dB) post-EQ on perturbed input
+        # Also evaluate Prompt-Only mode (gamma=0.0, Solution 2) from the exact same forward predictions
+        eq_pred_prompt_only = compute_eq_v2_target_torch(
+            tau_pred,
+            band_pred,
+            ref_mean,
+            ref_std,
+            active_mask=mask,
+            auto_tone_gamma=0.0,
+            guardrail_sigma=guardrail_sigma,
+        )
+
         n_samples = int(audio_in.shape[-1])
         spec_in = torch.fft.rfft(audio_in.float(), dim=-1)
         p_in = spec_in.real.pow(2) + spec_in.imag.pow(2)
@@ -256,28 +327,35 @@ def evaluate_eq_model(
             sel = (freqs >= lo) & (freqs < hi)
             b_pred.append(10.0 * torch.log10(p_pred[..., sel].mean(dim=-1).clamp_min(1e-12)))
             b_true.append(10.0 * torch.log10(p_true[..., sel].mean(dim=-1).clamp_min(1e-12)))
-        e_pred_8 = torch.stack(b_pred, dim=-1)  # (B, 4, 8)
+        e_pred_8 = torch.stack(b_pred, dim=-1)
         e_true_8 = torch.stack(b_true, dim=-1)
-        m_f = mask.float().unsqueeze(-1)  # (B, 4, 1)
-        per_sample_lsd = torch.sqrt((((e_pred_8 - e_true_8).pow(2) * m_f).sum(dim=(1, 2))) / (m_f.sum(dim=(1, 2)) * 8.0).clamp_min(1.0))
+        per_sample_lsd = torch.sqrt(
+            (((e_pred_8 - e_true_8).pow(2) * m_3d).sum(dim=(1, 2))) / (m_3d.sum(dim=(1, 2)) * 8.0).clamp_min(1.0)
+        )
         lsd_values.extend(per_sample_lsd.detach().cpu().tolist())
 
         eq_preds.append(eq_pred.detach().cpu().numpy())
         eq_trues.append(eq_true.detach().cpu().numpy())
+        eq_prompt_only_preds.append(eq_pred_prompt_only.detach().cpu().numpy())
+        eq_prompt_only_trues.append(eq_true_prompt_only.detach().cpu().numpy())
         tau_preds.append(tau_pred.detach().cpu().numpy())
         tau_trues.append(tau_true.detach().cpu().numpy())
-        dev_preds.append(dev_pred.detach().cpu().numpy())
-        e0_trues.append(e0_db.detach().cpu().numpy())
+        band_preds.append(band_pred.detach().cpu().numpy())
+        band_trues.append(band_true.detach().cpu().numpy())
+        guard_hits.append(((eq_pred - eq_raw_pred).abs() > 0.05).detach().cpu().numpy())
         masks_list.append(mask.detach().cpu().numpy().astype(bool))
         prompt_types.extend([str(pt) for pt in batch["prompt_type"]])
 
-    eq_p = np.concatenate(eq_preds, axis=0)      # (N, 4, 3)
+    eq_p = np.concatenate(eq_preds, axis=0)
     eq_t = np.concatenate(eq_trues, axis=0)
+    po_p = np.concatenate(eq_prompt_only_preds, axis=0)
+    po_t = np.concatenate(eq_prompt_only_trues, axis=0)
     tau_p = np.concatenate(tau_preds, axis=0)
     tau_t = np.concatenate(tau_trues, axis=0)
-    dev_p = np.concatenate(dev_preds, axis=0)
-    e0_t = np.concatenate(e0_trues, axis=0)
-    masks = np.concatenate(masks_list, axis=0)   # (N, 4)
+    band_p = np.concatenate(band_preds, axis=0)
+    band_t = np.concatenate(band_trues, axis=0)
+    g_hits = np.concatenate(guard_hits, axis=0)
+    masks = np.concatenate(masks_list, axis=0)
     mask_3d = np.broadcast_to(masks[:, :, None], eq_p.shape)
 
     err = eq_p - eq_t
@@ -295,28 +373,23 @@ def evaluate_eq_model(
     ss_tot = float(np.sum(np.square(active_true - np.mean(active_true)))) if active_true.size else 0.0
     r2 = float(1.0 - ss_res / ss_tot) if ss_tot > 1e-12 else 0.0
 
-    # Sample-level success rate: sample mean active EQ error <= 1.0 dB
-    sample_maes = []
-    for i in range(len(eq_p)):
-        m_i = mask_3d[i]
-        if np.any(m_i):
-            sample_maes.append(float(np.mean(abs_err[i][m_i])))
+    sample_maes = [float(np.mean(abs_err[i][mask_3d[i]])) for i in range(len(eq_p)) if np.any(mask_3d[i])]
     success_1db = float(100.0 * np.mean(np.asarray(sample_maes) <= 1.0)) if sample_maes else 0.0
 
+    prompt_only_mae = float(np.mean(np.abs(po_p - po_t)[mask_3d])) if np.any(mask_3d) else 0.0
     tau_mae = float(np.mean(np.abs(tau_p - tau_t)[mask_3d])) if np.any(mask_3d) else 0.0
-    dev_mae = float(np.mean(np.abs(dev_p - e0_t)[mask_3d])) if np.any(mask_3d) else 0.0
+    band_mae = float(np.mean(np.abs(band_p - band_t)[mask_3d])) if np.any(mask_3d) else 0.0
+    guard_rate = float(100.0 * np.mean(g_hits[mask_3d])) if np.any(mask_3d) else 0.0
 
-    mae_per_stem = {}
-    for s_idx, name in enumerate(STEM_NAMES):
-        ms = masks[:, s_idx]
-        mae_per_stem[name] = round(float(np.mean(abs_err[ms, s_idx, :])), 4) if np.any(ms) else 0.0
+    mae_per_stem = {
+        name: round(float(np.mean(abs_err[masks[:, s_idx], s_idx, :])), 4) if np.any(masks[:, s_idx]) else 0.0
+        for s_idx, name in enumerate(STEM_NAMES)
+    }
+    mae_per_band = {
+        b_name: round(float(np.mean(abs_err[:, :, b_idx][masks])), 4) if np.any(masks) else 0.0
+        for b_idx, b_name in enumerate(EQ_BAND_NAMES)
+    }
 
-    mae_per_band = {}
-    for b_idx, b_name in enumerate(EQ_BAND_NAMES):
-        mb = masks
-        mae_per_band[b_name] = round(float(np.mean(abs_err[:, :, b_idx][mb])), 4) if np.any(mb) else 0.0
-
-    # Direction accuracy on non-trivial targets (|target| >= 0.5 dB)
     eq_dir_mask = mask_3d & (np.abs(eq_t) >= 0.5)
     eq_dir_acc = (
         float(100.0 * np.mean(np.sign(eq_p[eq_dir_mask]) == np.sign(eq_t[eq_dir_mask])))
@@ -331,7 +404,6 @@ def evaluate_eq_model(
         else 0.0
     )
 
-    # Neutral leakage MAE on gain-only prompts (`tau_target == 0`)
     neutral_idx = np.asarray([pt == "neutral_gain_only" for pt in prompt_types], dtype=bool)
     if np.any(neutral_idx):
         n_mask = mask_3d[neutral_idx]
@@ -343,28 +415,41 @@ def evaluate_eq_model(
         "sample_count": int(len(eq_p)),
         "eq_mae_db": round(eq_mae, 4),
         "eq_rmse_db": round(eq_rmse, 4),
+        "prompt_only_eq_mae_db": round(prompt_only_mae, 4),
         "bias_db": round(bias_db, 4),
         "max_error_db": round(max_err, 4),
         "r2": round(r2, 4),
         "success_rate_1db": round(success_1db, 2),
         "tau_mae_db": round(tau_mae, 4),
-        "dev_mae_db": round(dev_mae, 4),
+        "band_profile_mae_db": round(band_mae, 4),
         "eq_direction_acc": round(eq_dir_acc, 2),
         "tau_direction_acc": round(tau_dir_acc, 2),
         "neutral_leakage_mae_db": round(neutral_leakage, 4),
+        "guardrail_trigger_rate": round(guard_rate, 2),
         "spectral_lsd_db": round(float(np.mean(lsd_values)) if lsd_values else 0.0, 4),
         "mae_per_stem_db": mae_per_stem,
         "mae_per_band_db": mae_per_band,
     }
 
 
-def evaluate_eq_rule_baseline(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Evaluate deterministic Indonesian rule parser (`parse_prompt_to_eq_db`, `dev=0`) on EQ records."""
+def evaluate_eq_rule_baseline(
+    records: Sequence[Mapping[str, Any]],
+    *,
+    waveform_dir: Path | None = None,
+    ref_mean: np.ndarray | None = None,
+    ref_std: np.ndarray | None = None,
+    auto_tone_gamma: float = DEFAULT_AUTO_TONE_GAMMA,
+    guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
+) -> dict[str, Any]:
+    """Evaluate deterministic Indonesian rule parser (`parse_prompt_to_eq_db`) on EQ v2 records.
+
+    When `waveform_dir`, `ref_mean`, and `ref_std` are supplied, also measures exact end-to-end
+    `eq_mae_db` pairing the rule parser with exact DSP `compute_3band_profile_torch` + guardrail.
+    """
     if not records:
         return {}
     tau_preds = []
     tau_trues = []
-    eq_trues = []
     masks = []
     prompt_types = []
     for rec in records:
@@ -374,18 +459,14 @@ def evaluate_eq_rule_baseline(records: Sequence[Mapping[str, Any]]) -> dict[str,
         tau_p[~mask] = 0.0
         tau_preds.append(tau_p)
         tau_trues.append(np.asarray(rec["tau_target"], dtype=np.float32))
-        eq_trues.append(np.asarray(rec["eq_target"], dtype=np.float32))
         masks.append(mask)
         prompt_types.append(str(rec.get("prompt_type", "eq_only")))
 
     tau_p_arr = np.stack(tau_preds, axis=0)
     tau_t_arr = np.stack(tau_trues, axis=0)
-    eq_t_arr = np.stack(eq_trues, axis=0)
     mask_arr = np.stack(masks, axis=0)
     mask_3d = np.broadcast_to(mask_arr[:, :, None], tau_p_arr.shape)
 
-    # Rule baseline has no audio branch (dev_pred = 0), so eq_pred = tau_pred
-    eq_mae = float(np.mean(np.abs(tau_p_arr - eq_t_arr)[mask_3d]))
     tau_mae = float(np.mean(np.abs(tau_p_arr - tau_t_arr)[mask_3d]))
     tau_dir_mask = mask_3d & (np.abs(tau_t_arr) >= 0.5)
     tau_dir_acc = (
@@ -397,13 +478,52 @@ def evaluate_eq_rule_baseline(records: Sequence[Mapping[str, Any]]) -> dict[str,
     neutral_leakage = (
         float(np.mean(np.abs(tau_p_arr[neutral_idx][mask_3d[neutral_idx]]))) if np.any(neutral_idx) else 0.0
     )
-    return {
+
+    out: dict[str, Any] = {
         "sample_count": int(len(records)),
-        "eq_mae_db": round(eq_mae, 4),
         "tau_mae_db": round(tau_mae, 4),
         "tau_direction_acc": round(tau_dir_acc, 2),
         "neutral_leakage_mae_db": round(neutral_leakage, 4),
     }
+
+    if waveform_dir is not None and ref_mean is not None and ref_std is not None:
+        rm = torch.from_numpy(np.asarray(ref_mean, dtype=np.float32))
+        rs = torch.from_numpy(np.asarray(ref_std, dtype=np.float32))
+        wf_cache: dict[str, np.ndarray] = {}
+        eq_abs_errs = []
+        with torch.no_grad():
+            for idx, rec in enumerate(records):
+                ap = str(rec["audio_path"])
+                if ap not in wf_cache:
+                    wf_cache[ap] = np.load(waveform_path_for(ap, waveform_dir)).astype(np.float32)
+                wf_t = torch.from_numpy(wf_cache[ap])
+                e0_t = torch.tensor(rec["e0_db"], dtype=torch.float32)
+                m_t = torch.from_numpy(mask_arr[idx])
+                audio_in = apply_3band_eq_fft_torch(wf_t, e0_t, sample_rate=SAMPLE_RATE_MODEL)
+                b_true = compute_3band_profile_torch(audio_in, sample_rate=SAMPLE_RATE_MODEL) * m_t.float().unsqueeze(-1)
+                eq_t = compute_eq_v2_target_torch(
+                    torch.from_numpy(tau_t_arr[idx]),
+                    b_true,
+                    rm,
+                    rs,
+                    active_mask=m_t,
+                    auto_tone_gamma=auto_tone_gamma,
+                    guardrail_sigma=guardrail_sigma,
+                )
+                eq_p = compute_eq_v2_target_torch(
+                    torch.from_numpy(tau_p_arr[idx]),
+                    b_true,
+                    rm,
+                    rs,
+                    active_mask=m_t,
+                    auto_tone_gamma=auto_tone_gamma,
+                    guardrail_sigma=guardrail_sigma,
+                )
+                eq_abs_errs.append((eq_p - eq_t).abs()[m_t].numpy())
+        out["eq_mae_db"] = round(float(np.mean(np.concatenate(eq_abs_errs, axis=0))), 4)
+    else:
+        out["eq_mae_db"] = round(tau_mae, 4)
+    return out
 
 
 def train_eq_model(
@@ -424,9 +544,11 @@ def train_eq_model(
     text_hidden: int = 256,
     dropout_audio: float = 0.1,
     dropout_text: float = 0.2,
-    lambda_dev: float = 0.2,
-    lambda_tau: float = 0.2,
-    lambda_spec: float = 0.1,
+    auto_tone_gamma: float = DEFAULT_AUTO_TONE_GAMMA,
+    guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
+    lambda_band: float = 0.5,
+    lambda_tau: float = 1.0,
+    lambda_spec: float = 0.15,
     warmup_ratio: float = 0.1,
     grad_clip: float = 1.0,
     aug_prompt_prob: float = 0.35,
@@ -445,7 +567,7 @@ def train_eq_model(
     text_branch_override: nn.Module | None = None,
     custom_records: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Train and evaluate `EQProbeModel` (`spectral_cnn` / `clap_htsat` / `ast` + IndoBERT)."""
+    """Train and evaluate `EQProbeModel` v2 (`spectral_cnn` / `clap_htsat` / `ast` + IndoBERT)."""
     seed_everything(seed)
     enc_key = str(encoder).strip().lower()
     if batch_size is None:
@@ -473,6 +595,17 @@ def train_eq_model(
         test_human_records = test_human_records[: min(max_samples, len(test_human_records))]
         test_synth_records = test_synth_records[: min(max_samples, len(test_synth_records))]
 
+    # Compute train-only per-stem studio reference statistics (zero val/test leakage)
+    ref_mean_np, ref_std_np = compute_train_reference_stats(train_records, waveform_dir)
+    ref_summary = {
+        name: {
+            "mean_db": [round(float(x), 3) for x in ref_mean_np[i]],
+            "std_db": [round(float(x), 3) for x in ref_std_np[i]],
+        }
+        for i, name in enumerate(STEM_NAMES)
+    }
+    print(f"[eq_v2_ref] train-only studio 3-band reference: {json.dumps(ref_summary)}", flush=True)
+
     holdout_guard = (
         EQHoldoutGuard.from_records(
             train_records=train_records,
@@ -490,9 +623,9 @@ def train_eq_model(
     accum = max(1, int(effective_batch) // int(batch_size))
 
     print(
-        f"[eq_setup] encoder={enc_key} | device={device} | amp={'ON(' + str(amp_dtype).split('.')[-1] + ')' if amp else 'OFF'} | "
+        f"[eq_v2_setup] encoder={enc_key} | device={device} | amp={'ON(' + str(amp_dtype).split('.')[-1] + ')' if amp else 'OFF'} | "
         f"bs={batch_size} (eff={batch_size * accum}) | train={len(train_records)} | val={len(val_records)} | "
-        f"aug_prob={aug_prompt_prob} | dynamic_e0={dynamic_e0}",
+        f"gamma={auto_tone_gamma} | guard_k={guardrail_sigma} | aug_prob={aug_prompt_prob}",
         flush=True,
     )
 
@@ -542,7 +675,9 @@ def train_eq_model(
         "wd_text": float(wd_text),
         "lr_head": float(lr_head),
         "wd_head": float(wd_head),
-        "lambda_dev": float(lambda_dev),
+        "auto_tone_gamma": float(auto_tone_gamma),
+        "guardrail_sigma": float(guardrail_sigma),
+        "lambda_band": float(lambda_band),
         "lambda_tau": float(lambda_tau),
         "lambda_spec": float(lambda_spec),
         "epochs": int(epochs),
@@ -562,7 +697,12 @@ def train_eq_model(
         mode="bimodal",
         load_pretrained_weights=load_pretrained_weights,
         text_branch_override=text_branch_override,
+        ref_mean=ref_mean_np,
+        ref_std=ref_std_np,
     ).to(device)
+
+    ref_mean_t = model.ref_mean.to(device=device, dtype=torch.float32)
+    ref_std_t = model.ref_std.to(device=device, dtype=torch.float32)
 
     groups = model.build_param_groups(config)
     optimizer = torch.optim.AdamW(groups, weight_decay=0.0)
@@ -575,8 +715,8 @@ def train_eq_model(
     scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     all_params = [p for grp in groups for p in grp["params"]]
 
-    ckpt_path = target_out_dir / f"{enc_key}_indobert_eq_best.pt"
-    resume_path = target_out_dir / f"{enc_key}_indobert_eq_resume.pt"
+    ckpt_path = target_out_dir / f"{enc_key}_indobert_eq_v2_best.pt"
+    resume_path = target_out_dir / f"{enc_key}_indobert_eq_v2_resume.pt"
 
     best: dict[str, Any] = {"val_mae": float("inf"), "epoch": 0, "state": None, "metrics": {}}
     history: list[dict[str, Any]] = []
@@ -598,7 +738,7 @@ def train_eq_model(
                 "metrics": dict(best_payload["validation"]),
             }
         print(
-            f"[resume] resumed {enc_key} from epoch {start_epoch - 1} (best_ep={best['epoch']}, best_val_MAE={best['val_mae']:.4f})",
+            f"[resume] resumed {enc_key} v2 from epoch {start_epoch - 1} (best_ep={best['epoch']}, best_val_MAE={best['val_mae']:.4f})",
             flush=True,
         )
 
@@ -612,7 +752,7 @@ def train_eq_model(
         train_loss_sum = 0.0
         train_eq_abs = 0.0
         train_tau_abs = 0.0
-        train_dev_abs = 0.0
+        train_band_abs = 0.0
         train_active_vals = 0
         train_batches = 0
 
@@ -621,28 +761,45 @@ def train_eq_model(
             mask = batch["active_mask"].to(device=device, non_blocking=pin_mem)
             e0_db = batch["e0_db"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
             tau_true = batch["tau_target"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
-            eq_true = batch["eq_target"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
+            m_3d = mask.to(dtype=torch.float32).unsqueeze(-1)
 
             with torch.no_grad():
                 audio_in = apply_3band_eq_fft_torch(wf_clean, e0_db, sample_rate=SAMPLE_RATE_MODEL)
+                band_true = compute_3band_profile_torch(audio_in, sample_rate=SAMPLE_RATE_MODEL) * m_3d
+                eq_true = compute_eq_v2_target_torch(
+                    tau_true,
+                    band_true,
+                    ref_mean_t,
+                    ref_std_t,
+                    active_mask=mask,
+                    auto_tone_gamma=auto_tone_gamma,
+                    guardrail_sigma=guardrail_sigma,
+                )
 
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
-                out = model(audio_in, batch["prompt"], active_mask=mask, clamp_output=False)
+                out = model(
+                    audio_in,
+                    batch["prompt"],
+                    active_mask=mask,
+                    auto_tone_gamma=auto_tone_gamma,
+                    guardrail_sigma=guardrail_sigma,
+                    clamp_output=False,
+                )
                 losses = compute_eq_loss(
                     out,
                     waveform=audio_in,
                     eq_target=eq_true,
-                    e0_db=e0_db,
+                    band_profile_true=band_true,
                     tau_target=tau_true,
                     active_mask=mask,
-                    lambda_dev=lambda_dev,
+                    lambda_band=lambda_band,
                     lambda_tau=lambda_tau,
                     lambda_spec=lambda_spec,
                 )
                 loss = losses["loss"]
 
             if not torch.isfinite(loss):
-                raise RuntimeError(f"Non-finite EQ training loss at epoch {epoch}, step {step}")
+                raise RuntimeError(f"Non-finite EQ v2 training loss at epoch {epoch}, step {step}")
 
             scaler.scale(loss / accum).backward()
             if (step + 1) % accum == 0 or (step + 1) == len(train_loader):
@@ -655,22 +812,27 @@ def train_eq_model(
                 scheduler.step()
 
             with torch.no_grad():
-                m_f = mask.to(dtype=torch.float32).unsqueeze(-1)
-                active_n = int(m_f.sum().item()) * N_EQ_BANDS
+                active_n = int(m_3d.sum().item()) * N_EQ_BANDS
                 train_loss_sum += float(loss.detach().item())
-                train_eq_abs += float(((out["eq_pred"].detach() - eq_true).abs() * m_f).sum().item())
-                train_tau_abs += float(((out["tau_pred"].detach() - tau_true).abs() * m_f).sum().item())
-                train_dev_abs += float(((out["dev_pred"].detach() - e0_db).abs() * m_f).sum().item())
+                train_eq_abs += float(((out["eq_pred"].detach() - eq_true).abs() * m_3d).sum().item())
+                train_tau_abs += float(((out["tau_pred"].detach() - tau_true).abs() * m_3d).sum().item())
+                train_band_abs += float(((out["band_profile_pred"].detach() - band_true).abs() * m_3d).sum().item())
                 train_active_vals += active_n
                 train_batches += 1
 
         train_loss_avg = train_loss_sum / max(1, train_batches)
         train_eq_mae = train_eq_abs / max(1, train_active_vals)
         train_tau_mae = train_tau_abs / max(1, train_active_vals)
-        train_dev_mae = train_dev_abs / max(1, train_active_vals)
+        train_band_mae = train_band_abs / max(1, train_active_vals)
 
         with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
-            val_metrics = evaluate_eq_model(model, val_loader, device=device)
+            val_metrics = evaluate_eq_model(
+                model,
+                val_loader,
+                device=device,
+                auto_tone_gamma=auto_tone_gamma,
+                guardrail_sigma=guardrail_sigma,
+            )
 
         ep_sec = time.time() - ep_t0
         lrs = [float(grp["lr"]) for grp in optimizer.param_groups]
@@ -680,14 +842,17 @@ def train_eq_model(
             "train_loss": round(train_loss_avg, 5),
             "train_eq_mae_db": round(train_eq_mae, 4),
             "train_tau_mae_db": round(train_tau_mae, 4),
-            "train_dev_mae_db": round(train_dev_mae, 4),
+            "train_band_mae_db": round(train_band_mae, 4),
             "val_eq_mae_db": val_metrics["eq_mae_db"],
             "val_eq_rmse_db": val_metrics["eq_rmse_db"],
+            "val_r2": val_metrics["r2"],
+            "val_prompt_only_mae_db": val_metrics["prompt_only_eq_mae_db"],
             "val_tau_mae_db": val_metrics["tau_mae_db"],
-            "val_dev_mae_db": val_metrics["dev_mae_db"],
+            "val_band_mae_db": val_metrics["band_profile_mae_db"],
             "val_eq_dir_acc": val_metrics["eq_direction_acc"],
             "val_tau_dir_acc": val_metrics["tau_direction_acc"],
             "val_neutral_leakage_db": val_metrics["neutral_leakage_mae_db"],
+            "val_guardrail_rate": val_metrics["guardrail_trigger_rate"],
             "val_spectral_lsd_db": val_metrics["spectral_lsd_db"],
             "val_success_1db": val_metrics["success_rate_1db"],
             "lr_audio": lrs[0] if len(lrs) > 0 else 0.0,
@@ -695,15 +860,14 @@ def train_eq_model(
         }
         history.append(row)
         print(
-            f"[eq ep {epoch:02d}/{epochs}] ({ep_sec:.0f}s) "
-            f"train_MAE={train_eq_mae:.4f} (tau={train_tau_mae:.4f}, dev={train_dev_mae:.4f}) | "
-            f"val_MAE={val_metrics['eq_mae_db']:.4f} (tau={val_metrics['tau_mae_db']:.4f}, dev={val_metrics['dev_mae_db']:.4f}) | "
-            f"dir={val_metrics['eq_direction_acc']:.1f}% | neut={val_metrics['neutral_leakage_mae_db']:.3f} | "
-            f"lsd={val_metrics['spectral_lsd_db']:.3f}",
+            f"[eq_v2 ep {epoch:02d}/{epochs}] ({ep_sec:.0f}s) "
+            f"train_MAE={train_eq_mae:.4f} (tau={train_tau_mae:.4f}, band={train_band_mae:.4f}) | "
+            f"val_MAE={val_metrics['eq_mae_db']:.4f} (tau={val_metrics['tau_mae_db']:.4f}, band={val_metrics['band_profile_mae_db']:.4f}) | "
+            f"R2={val_metrics['r2']:.4f} | dir={val_metrics['eq_direction_acc']:.1f}% | "
+            f"neut={val_metrics['neutral_leakage_mae_db']:.3f} | lsd={val_metrics['spectral_lsd_db']:.3f}",
             flush=True,
         )
 
-        # Save lightweight resume state after every epoch for Colab disconnect safety
         tmp_res = resume_path.with_suffix(f".pt.tmp.{os.getpid()}")
         torch.save(
             {
@@ -733,6 +897,8 @@ def train_eq_model(
                     "mode": "bimodal",
                     "seed": seed,
                     "config": config,
+                    "ref_mean": ref_mean_np.tolist(),
+                    "ref_std": ref_std_np.tolist(),
                     "state_dict": best["state"],
                     "best_epoch": best["epoch"],
                     "validation": best["metrics"],
@@ -753,7 +919,7 @@ def train_eq_model(
                 dst.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ckpt_path, dst / ckpt_path.name)
                 shutil.copy2(hist_csv, dst / hist_csv.name)
-                print(f"  [sync] backed up best EQ checkpoint (ep {epoch}) -> {dst}", flush=True)
+                print(f"  [sync] backed up best EQ v2 checkpoint (ep {epoch}) -> {dst}", flush=True)
         elif patience > 0 and (epoch - int(best["epoch"])) >= patience:
             print(f"Early stop at epoch {epoch} (best epoch {best['epoch']})", flush=True)
             break
@@ -769,8 +935,30 @@ def train_eq_model(
 
     test_human_metrics = None
     test_synth_metrics = None
-    baseline_human = evaluate_eq_rule_baseline(test_human_records) if test_human_records else None
-    baseline_synth = evaluate_eq_rule_baseline(test_synth_records) if test_synth_records else None
+    baseline_human = (
+        evaluate_eq_rule_baseline(
+            test_human_records,
+            waveform_dir=waveform_dir,
+            ref_mean=ref_mean_np,
+            ref_std=ref_std_np,
+            auto_tone_gamma=auto_tone_gamma,
+            guardrail_sigma=guardrail_sigma,
+        )
+        if test_human_records
+        else None
+    )
+    baseline_synth = (
+        evaluate_eq_rule_baseline(
+            test_synth_records,
+            waveform_dir=waveform_dir,
+            ref_mean=ref_mean_np,
+            ref_std=ref_std_np,
+            auto_tone_gamma=auto_tone_gamma,
+            guardrail_sigma=guardrail_sigma,
+        )
+        if test_synth_records
+        else None
+    )
 
     if not skip_test_eval:
         if test_human_records:
@@ -782,7 +970,13 @@ def train_eq_model(
                 pin_memory=pin_mem,
             )
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
-                test_human_metrics = evaluate_eq_model(model, th_loader, device=device)
+                test_human_metrics = evaluate_eq_model(
+                    model,
+                    th_loader,
+                    device=device,
+                    auto_tone_gamma=auto_tone_gamma,
+                    guardrail_sigma=guardrail_sigma,
+                )
 
         if test_synth_records:
             ts_loader = DataLoader(
@@ -793,7 +987,13 @@ def train_eq_model(
                 pin_memory=pin_mem,
             )
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
-                test_synth_metrics = evaluate_eq_model(model, ts_loader, device=device)
+                test_synth_metrics = evaluate_eq_model(
+                    model,
+                    ts_loader,
+                    device=device,
+                    auto_tone_gamma=auto_tone_gamma,
+                    guardrail_sigma=guardrail_sigma,
+                )
 
     if best["state"] is not None:
         tmp_ckpt = ckpt_path.with_suffix(f".pt.tmp.{os.getpid()}")
@@ -805,6 +1005,8 @@ def train_eq_model(
                 "mode": "bimodal",
                 "seed": seed,
                 "config": config,
+                "ref_mean": ref_mean_np.tolist(),
+                "ref_std": ref_std_np.tolist(),
                 "state_dict": best["state"],
                 "best_epoch": best["epoch"],
                 "validation": best["metrics"],
@@ -827,7 +1029,6 @@ def train_eq_model(
             writer.writeheader()
             writer.writerows(history)
 
-    # Remove bulky optimizer resume checkpoint after clean completion
     if resume_path.is_file():
         resume_path.unlink()
 
@@ -841,6 +1042,7 @@ def train_eq_model(
         "train_sec": round(time.time() - t0, 1),
         "best_epoch": best["epoch"],
         "epochs_run": len(history),
+        "reference_stats_train": ref_summary,
         "config": config,
         "checkpoint": str(ckpt_path),
         "hf_assets_dir": str(target_out_dir / "hf_assets"),
@@ -862,7 +1064,7 @@ def train_eq_model(
         dst = Path(drive_sync_dir) / enc_key
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copytree(target_out_dir, dst, dirs_exist_ok=True)
-        print(f"[sync] final EQ outputs synced -> {dst}", flush=True)
+        print(f"[sync] final EQ v2 outputs synced -> {dst}", flush=True)
 
     del model, optimizer, scheduler, scaler
     gc.collect()
@@ -873,7 +1075,7 @@ def train_eq_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train Stage 2 Text-Guided 3-Band EQ (`EQProbeModel`).")
+    parser = argparse.ArgumentParser(description="Train Stage 2 Text-Guided 3-Band EQ v2 (`EQProbeModel`).")
     parser.add_argument("--encoder", default="spectral_cnn", choices=("spectral_cnn", "clap_htsat", "ast"))
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--patience", type=int, default=4)
@@ -888,9 +1090,11 @@ def main() -> None:
     parser.add_argument("--text-hidden", type=int, default=256)
     parser.add_argument("--dropout-audio", type=float, default=0.1)
     parser.add_argument("--dropout-text", type=float, default=0.2)
-    parser.add_argument("--lambda-dev", type=float, default=0.2)
-    parser.add_argument("--lambda-tau", type=float, default=0.2)
-    parser.add_argument("--lambda-spec", type=float, default=0.1)
+    parser.add_argument("--auto-tone-gamma", type=float, default=DEFAULT_AUTO_TONE_GAMMA)
+    parser.add_argument("--guardrail-sigma", type=float, default=DEFAULT_GUARDRAIL_SIGMA)
+    parser.add_argument("--lambda-band", type=float, default=0.5)
+    parser.add_argument("--lambda-tau", type=float, default=1.0)
+    parser.add_argument("--lambda-spec", type=float, default=0.15)
     parser.add_argument("--warmup-ratio", type=float, default=0.1)
     parser.add_argument("--aug-prompt-prob", type=float, default=0.35)
     parser.add_argument("--no-dynamic-e0", action="store_true")
@@ -932,7 +1136,9 @@ def main() -> None:
                 text_hidden=args.text_hidden,
                 dropout_audio=args.dropout_audio,
                 dropout_text=args.dropout_text,
-                lambda_dev=args.lambda_dev,
+                auto_tone_gamma=args.auto_tone_gamma,
+                guardrail_sigma=args.guardrail_sigma,
+                lambda_band=args.lambda_band,
                 lambda_tau=args.lambda_tau,
                 lambda_spec=args.lambda_spec,
                 warmup_ratio=args.warmup_ratio,
@@ -964,22 +1170,31 @@ def main() -> None:
             else:
                 raise
     if summary is None:
-        raise RuntimeError(f"EQ training failed: {last_exc}")
+        raise RuntimeError(f"EQ v2 training failed: {last_exc}")
 
-    print("\n=== STAGE 2 3-BAND EQ TRAINING COMPLETE ===")
+    print("\n=== STAGE 2 3-BAND EQ v2 TRAINING COMPLETE ===")
     print("Encoder:", summary["encoder"], "| Checkpoint:", summary["checkpoint"])
-    print("Best epoch:", summary["best_epoch"], "| Val EQ MAE:", summary["validation"]["eq_mae_db"])
+    print(
+        "Best epoch:",
+        summary["best_epoch"],
+        "| Val EQ MAE:",
+        summary["validation"]["eq_mae_db"],
+        "| Val R2:",
+        summary["validation"]["r2"],
+    )
     if summary["test_human_eq"]:
         th = summary["test_human_eq"]
         print(
-            f"Test Human EQ MAE: {th['eq_mae_db']} dB (tau={th['tau_mae_db']}, dev={th['dev_mae_db']}) | "
-            f"DirAcc: {th['eq_direction_acc']}% | NeutralLeak: {th['neutral_leakage_mae_db']} dB | LSD: {th['spectral_lsd_db']} dB"
+            f"Test Human EQ MAE: {th['eq_mae_db']} dB (tau={th['tau_mae_db']}, band={th['band_profile_mae_db']}, "
+            f"prompt_only={th['prompt_only_eq_mae_db']}) | R2: {th['r2']} | DirAcc: {th['eq_direction_acc']}% | "
+            f"NeutralLeak: {th['neutral_leakage_mae_db']} dB | Guard: {th['guardrail_trigger_rate']}% | LSD: {th['spectral_lsd_db']} dB"
         )
     if summary["test_synthetic_eq"]:
         ts = summary["test_synthetic_eq"]
         print(
-            f"Test Synth EQ MAE: {ts['eq_mae_db']} dB (tau={ts['tau_mae_db']}, dev={ts['dev_mae_db']}) | "
-            f"DirAcc: {ts['eq_direction_acc']}% | NeutralLeak: {ts['neutral_leakage_mae_db']} dB | LSD: {ts['spectral_lsd_db']} dB"
+            f"Test Synth EQ MAE: {ts['eq_mae_db']} dB (tau={ts['tau_mae_db']}, band={ts['band_profile_mae_db']}, "
+            f"prompt_only={ts['prompt_only_eq_mae_db']}) | R2: {ts['r2']} | DirAcc: {ts['eq_direction_acc']}% | "
+            f"NeutralLeak: {ts['neutral_leakage_mae_db']} dB | Guard: {ts['guardrail_trigger_rate']}% | LSD: {ts['spectral_lsd_db']} dB"
         )
 
 

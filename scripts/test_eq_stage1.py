@@ -1,4 +1,4 @@
-"""Automated unittest suite and offline smoke tests for Stage 1 Text-Guided 3-Band EQ."""
+"""Automated unittest suite and offline smoke tests for Stage 1 Text-Guided 3-Band EQ v2."""
 
 from __future__ import annotations
 
@@ -11,7 +11,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from scripts.train_eq_model import evaluate_eq_rule_baseline, train_eq_model
+from scripts.train_eq_model import (
+    EQ_PROTOCOL_VERSION,
+    evaluate_eq_rule_baseline,
+    train_eq_model,
+)
 from wadidaw.data.eq_prompts import (
     EQ_BAND_ADJ_PHRASES,
     EQ_BAND_LABELS,
@@ -30,8 +34,11 @@ from wadidaw.dsp_eq import (
     N_SPECTRAL_EQ_FEATS,
     apply_3band_eq_fft_torch,
     apply_3band_eq_sos,
+    apply_eq_guardrail_torch,
     center_eq_bands_torch,
+    compute_3band_profile_torch,
     compute_8band_log_energy_torch,
+    compute_eq_v2_target_torch,
     compute_spectral_eq_features,
 )
 from wadidaw.models.eq_probe import (
@@ -122,6 +129,35 @@ class TestEQStage1(unittest.TestCase):
         assert eq_t.grad is not None
         self.assertTrue(bool(torch.isfinite(eq_t.grad).all()))
         self.assertGreater(float(eq_t.grad.abs().sum().item()), 1e-6)
+
+    def test_3band_profile_gain_invariance_and_spectral_guardrail(self) -> None:
+        rng = np.random.default_rng(21)
+        x = torch.from_numpy(rng.normal(0.0, 0.08, size=(2, 4, 32000)).astype(np.float32))
+        b_orig = compute_3band_profile_torch(x, sample_rate=16000)
+        b_scaled = compute_3band_profile_torch(x * (10.0 ** (6.0 / 20.0)), sample_rate=16000)
+        self.assertEqual(tuple(b_orig.shape), (2, 4, 3))
+        self.assertTrue(torch.allclose(b_orig.mean(dim=-1), torch.zeros(2, 4), atol=1e-5))
+        self.assertTrue(torch.allclose(b_orig, b_scaled, atol=1e-4))
+
+        # Guardrail invariants
+        mu = torch.zeros((1, 4, 3))
+        sigma = torch.full((1, 4, 3), 2.0)  # safe zone [-5, +5] with k=2.5
+        b_extreme_bright = torch.tensor([[[-3.0, -3.0, 6.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
+
+        # 1) Zero raw EQ must remain exactly zero even if input is outside safe zone
+        out_zero = apply_eq_guardrail_torch(torch.zeros_like(b_extreme_bright), b_extreme_bright, mu, sigma, guardrail_sigma=2.5)
+        self.assertTrue(torch.allclose(out_zero, torch.zeros_like(out_zero), atol=1e-6))
+
+        # 2) Pushing high band even further past +5 must be damped compared to raw +4 boost
+        eq_boost_high = torch.tensor([[[-2.0, -2.0, 4.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
+        out_boost = apply_eq_guardrail_torch(eq_boost_high, b_extreme_bright, mu, sigma, guardrail_sigma=2.5)
+        self.assertLess(float(out_boost[0, 0, 2].item()), 2.0)
+        self.assertTrue(torch.allclose(out_boost.mean(dim=-1), torch.zeros(1, 4), atol=1e-5))
+
+        # 3) Cutting high band (moving back toward safe zone) must pass through untouched
+        eq_cut_high = torch.tensor([[[1.5, 1.5, -3.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
+        out_cut = apply_eq_guardrail_torch(eq_cut_high, b_extreme_bright, mu, sigma, guardrail_sigma=2.5)
+        self.assertTrue(torch.allclose(out_cut, eq_cut_high, atol=1e-5))
 
     def test_spectral_eq_features_shape_and_activity(self) -> None:
         rng = np.random.default_rng(7)
@@ -243,7 +279,13 @@ class TestEQStage1(unittest.TestCase):
         diff = float(np.max(np.abs(ref - gpu_mel.squeeze(0).squeeze(0).numpy())))
         self.assertLess(diff, 1e-3)
 
-    def test_eq_probe_model_forward_backward_spectral_cnn_and_clap(self) -> None:
+    def test_eq_probe_v2_forward_backward_spectral_cnn_and_clap(self) -> None:
+        ref_mean = np.array(
+            [[-2.0, 3.0, -1.0], [1.0, 0.5, -1.5], [5.0, -1.0, -4.0], [-0.5, 1.0, -0.5]],
+            dtype=np.float32,
+        )
+        ref_std = np.full((4, 3), 3.0, dtype=np.float32)
+
         for encoder_name in ("spectral_cnn", "clap_htsat"):
             with self.subTest(encoder=encoder_name):
                 model = EQProbeModel(
@@ -251,6 +293,8 @@ class TestEQStage1(unittest.TestCase):
                     config={"d_model": 64},
                     load_pretrained_weights=False,
                     text_branch_override=_DummyEQTextBranch(),
+                    ref_mean=ref_mean,
+                    ref_std=ref_std,
                 )
                 bsz = 1
                 n_samples = 16000 * 2 if encoder_name == "spectral_cnn" else 16000 * 8
@@ -261,22 +305,30 @@ class TestEQStage1(unittest.TestCase):
 
                 out = model(wf, prompts, active_mask=mask, clamp_output=False)
                 self.assertEqual(tuple(out["eq_pred"].shape), (bsz, 4, 3))
-                self.assertEqual(tuple(out["dev_pred"].shape), (bsz, 4, 3))
+                self.assertEqual(tuple(out["band_profile_pred"].shape), (bsz, 4, 3))
                 self.assertEqual(tuple(out["tau_pred"].shape), (bsz, 4, 3))
                 self.assertTrue(torch.allclose(out["eq_pred"].mean(dim=-1), torch.zeros(bsz, 4), atol=1e-5))
+                self.assertTrue(torch.allclose(out["band_profile_pred"].mean(dim=-1), torch.zeros(bsz, 4), atol=1e-5))
                 self.assertTrue(bool(torch.all(out["eq_pred"][:, 3, :] == 0.0)))
 
-                out_prompt_only = model(wf, prompts, active_mask=mask, corrective_strength=0.0, clamp_output=True)
-                self.assertTrue(torch.allclose(out_prompt_only["eq_pred"], out_prompt_only["tau_pred"], atol=1e-5))
+                # Prompt-only mode with guardrail disabled must equal tau_pred identically
+                out_po = model(wf, prompts, active_mask=mask, auto_tone_gamma=0.0, guardrail_sigma=0.0, clamp_output=True)
+                self.assertTrue(torch.allclose(out_po["eq_pred"], out_po["tau_pred"], atol=1e-5))
 
-                e0 = torch.tensor([[[2.0, -1.0, -1.0], [-1.0, 0.5, 0.5], [1.0, 0.0, -1.0], [0.0, 0.0, 0.0]]])
+                band_true = compute_3band_profile_torch(wf, sample_rate=16000) * mask.float().unsqueeze(-1)
                 tau = torch.tensor([[[2.5, 0.5, -3.0], [-2.0, -0.5, 2.5], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]])
-                eq_target = tau - e0
+                eq_target = compute_eq_v2_target_torch(
+                    tau,
+                    band_true,
+                    model.ref_mean,
+                    model.ref_std,
+                    active_mask=mask,
+                )
                 losses = compute_eq_loss(
                     out,
                     waveform=wf,
                     eq_target=eq_target,
-                    e0_db=e0,
+                    band_profile_true=band_true,
                     tau_target=tau,
                     active_mask=mask,
                 )
@@ -285,11 +337,11 @@ class TestEQStage1(unittest.TestCase):
                 grad_norm = sum(float(p.grad.abs().sum().item()) for p in model.parameters() if p.grad is not None)
                 self.assertGreater(grad_norm, 0.0)
 
-    def test_eq_training_smoke_and_checkpoint_roundtrip(self) -> None:
+    def test_eq_v2_training_smoke_and_checkpoint_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             wf_dir = tmp_path / "waveform16k"
-            out_dir = tmp_path / "eq_out"
+            out_dir = tmp_path / "eq_v2_out"
             rng = np.random.default_rng(42)
 
             def _make_split(split_name: str, count: int):
@@ -336,17 +388,21 @@ class TestEQStage1(unittest.TestCase):
 
             ckpt_path = Path(summary["checkpoint"])
             self.assertTrue(ckpt_path.is_file())
+            self.assertEqual(summary["protocol_version"], EQ_PROTOCOL_VERSION)
             self.assertTrue((out_dir / "eq_summary.json").is_file())
             self.assertTrue((out_dir / "train_history.csv").is_file())
-            self.assertGreaterEqual(summary["validation"]["eq_mae_db"], 0.0)
+            self.assertIn("band_profile_mae_db", summary["validation"])
+            self.assertIn("prompt_only_eq_mae_db", summary["validation"])
+            self.assertIn("guardrail_trigger_rate", summary["validation"])
             self.assertIsNotNone(summary["test_human_eq"])
             self.assertIsNotNone(summary["test_synthetic_eq"])
             self.assertIsNotNone(summary["rule_baseline"]["test_human_eq"])
 
             payload = torch.load(ckpt_path, map_location="cpu", weights_only=False)
             self.assertTrue(is_eq_probe_payload(payload))
-            self.assertEqual(payload["encoder"], "spectral_cnn")
-            self.assertEqual(payload["task"], "eq_3band")
+            self.assertEqual(payload["protocol_version"], EQ_PROTOCOL_VERSION)
+            self.assertIn("ref_mean", payload)
+            self.assertIn("ref_std", payload)
 
             clap_model = EQProbeModel(
                 encoder_name="clap_htsat",
@@ -366,6 +422,10 @@ class TestEQStage1(unittest.TestCase):
             )
             reloaded.load_state_dict(payload["state_dict"], strict=True)
             reloaded.eval()
+            # Verify train reference stats survived state_dict roundtrip identically
+            self.assertTrue(torch.allclose(reloaded.ref_mean, torch.tensor(payload["ref_mean"], dtype=torch.float32), atol=1e-5))
+            self.assertTrue(torch.allclose(reloaded.ref_std, torch.tensor(payload["ref_std"], dtype=torch.float32), atol=1e-5))
+
             sample_wf = torch.randn(1, 4, 16000) * 0.05
             with torch.no_grad():
                 out_reload = reloaded(sample_wf, ["vokal terasa hangat"])

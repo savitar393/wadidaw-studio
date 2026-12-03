@@ -43,6 +43,18 @@ EQ_MIN_DB: float = -9.0
 EQ_MAX_DB: float = 9.0
 EQ_ZERO_EPS_DB: float = 1e-5
 
+# 3-band measurement edges (Hz) aligned with RBJ crossover filters (200 / 1000 / 3500 Hz)
+# and excluding sub-20 Hz DC rumble.
+EQ_PROFILE_BAND_EDGES_HZ: tuple[tuple[float, float], ...] = (
+    (20.0, 350.0),
+    (350.0, 2200.0),
+    (2200.0, 8001.0),
+)
+
+DEFAULT_AUTO_TONE_GAMMA: float = 0.4
+DEFAULT_GUARDRAIL_SIGMA: float = 2.5
+MIN_REF_STD_DB: float = 1.5
+
 
 def center_eq_bands_np(eq_db: np.ndarray | Sequence[float]) -> np.ndarray:
     """Zero-mean center EQ dB values along the last (3-band) axis."""
@@ -299,16 +311,119 @@ def compute_8band_log_energy_torch(
         return torch.stack(bands, dim=-1)
 
 
+def compute_3band_profile_torch(
+    waveform: torch.Tensor,
+    sample_rate: int = SAMPLE_RATE_MODEL,
+) -> torch.Tensor:
+    """Compute scale-invariant zero-mean 3-band spectral profile `(*batch, 3)` in dB.
+
+    Measures average log-power across `(20-350 Hz, 350-2200 Hz, 2200-Nyquist)` and
+    mean-centers across the 3 bands per stem so the profile is strictly invariant to
+    broadband Stage 1 gain staging while remaining 100% observable from input audio.
+    """
+    n_samples = int(waveform.shape[-1])
+    nyquist = float(sample_rate) / 2.0
+    with torch.amp.autocast(device_type=waveform.device.type, enabled=False):
+        x = waveform.float()
+        spec = torch.fft.rfft(x, dim=-1)
+        power = spec.real.pow(2) + spec.imag.pow(2)
+        freqs = torch.fft.rfftfreq(n_samples, d=1.0 / float(sample_rate), device=x.device)
+        bands = []
+        for idx, (lo, hi) in enumerate(EQ_PROFILE_BAND_EDGES_HZ):
+            upper = nyquist + 1.0 if idx == len(EQ_PROFILE_BAND_EDGES_HZ) - 1 else min(hi, nyquist + 1.0)
+            sel = (freqs >= lo) & (freqs < upper)
+            bands.append(10.0 * torch.log10(power[..., sel].mean(dim=-1).clamp_min(1e-12)))
+        raw_profile = torch.stack(bands, dim=-1)
+        return center_eq_bands_torch(raw_profile)
+
+
+def compute_3band_profile_np(
+    waveform: np.ndarray,
+    sample_rate: int = SAMPLE_RATE_MODEL,
+) -> np.ndarray:
+    """NumPy wrapper computing the zero-mean 3-band spectral profile `(*batch, 3)` in dB."""
+    with torch.no_grad():
+        t = torch.from_numpy(np.asarray(waveform, dtype=np.float32))
+        return compute_3band_profile_torch(t, sample_rate=sample_rate).numpy().astype(np.float32)
+
+
+def apply_eq_guardrail_torch(
+    eq_raw: torch.Tensor,
+    band_profile: torch.Tensor,
+    ref_mean: torch.Tensor,
+    ref_std: torch.Tensor,
+    *,
+    guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
+) -> torch.Tensor:
+    """Apply an explicit, differentiable spectral safety guardrail to 3-band EQ predictions.
+
+    Prevents EQ boosts or cuts from pushing a stem's spectral profile further beyond its
+    studio safe zone `[ref_mean - k * ref_std, ref_mean + k * ref_std]`, while preserving:
+    - Exact zero output whenever `eq_raw == 0` (no unwanted coloration on neutral prompts).
+    - Full pass-through for corrective moves returning a stem back toward the safe zone.
+    - Exact zero-mean per stem across the 3 bands and `[EQ_MIN_DB, EQ_MAX_DB]` bounds.
+    """
+    with torch.amp.autocast(device_type=eq_raw.device.type, enabled=False):
+        e = eq_raw.float()
+        b = band_profile.float()
+        mu = ref_mean.to(device=e.device, dtype=torch.float32)
+        sigma = ref_std.to(device=e.device, dtype=torch.float32).clamp_min(MIN_REF_STD_DB)
+        k = float(guardrail_sigma)
+
+        if k > 0.0:
+            b_min = mu - k * sigma
+            b_max = mu + k * sigma
+            max_boost = torch.relu(b_max - b)
+            max_cut = -torch.relu(b - b_min)
+            # Allow any move toward safety, cap moves pushing further beyond [b_min, b_max]
+            e_safe = torch.where(
+                e >= 0.0,
+                torch.minimum(e, max_boost),
+                torch.maximum(e, max_cut),
+            )
+            e = center_eq_bands_torch(e_safe)
+
+        return e.clamp(EQ_MIN_DB, EQ_MAX_DB)
+
+
+def compute_eq_v2_target_torch(
+    tau_target: torch.Tensor,
+    band_profile: torch.Tensor,
+    ref_mean: torch.Tensor,
+    ref_std: torch.Tensor,
+    active_mask: torch.Tensor | None = None,
+    *,
+    auto_tone_gamma: float = DEFAULT_AUTO_TONE_GAMMA,
+    guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
+) -> torch.Tensor:
+    """Compute well-posed EQ v2 target combining prompt intent, gentle auto-tone, and guardrail."""
+    with torch.amp.autocast(device_type=tau_target.device.type, enabled=False):
+        tau = center_eq_bands_torch(tau_target.float())
+        b = center_eq_bands_torch(band_profile.float())
+        mu = ref_mean.to(device=tau.device, dtype=torch.float32)
+        e_raw = tau + float(auto_tone_gamma) * (mu - b)
+        e_safe = apply_eq_guardrail_torch(
+            e_raw,
+            b,
+            mu,
+            ref_std,
+            guardrail_sigma=guardrail_sigma,
+        )
+        if active_mask is not None:
+            e_safe = e_safe * active_mask.to(device=tau.device, dtype=torch.float32).unsqueeze(-1)
+        return e_safe
+
+
 def compute_spectral_eq_features(
     waveform: torch.Tensor,
     sample_rate: int = SAMPLE_RATE_MODEL,
     active_threshold_db: float = ACTIVE_THRESHOLD_DB,
 ) -> torch.Tensor:
-    """Compute 15 FP32 explicit spectral features per stem for EQ deviation estimation.
+    """Compute 15 FP32 explicit spectral features per stem for EQ spectral profile estimation.
 
     Features (`(*waveform.shape[:-1], 15)`):
     - [0:8]   8-band log power relative to broadband spectral power (dB / 30.0)
-    - [8:11]  3 EQ-band (`<250`, `250-2000`, `>2000` Hz) relative log power (dB / 30.0)
+    - [8:11]  Exact zero-mean 3-band EQ profile `(20-350, 350-2200, 2200-Nyq)` (dB / 30.0)
     - [11]    Normalized spectral centroid (`centroid_hz / nyquist`)
     - [12]    Normalized spectral rolloff 85% (`rolloff_hz / nyquist`)
     - [13]    Spectral flatness (`geom_mean / arith_mean` in `[0, 1]`)
@@ -335,11 +450,7 @@ def compute_spectral_eq_features(
             b_db = 10.0 * torch.log10(power[..., sel].mean(dim=-1, keepdim=True).clamp_min(1e-12))
             rel_8.append((b_db - broadband_db) / 30.0)
 
-        rel_3 = []
-        for lo, hi in ((0.0, 250.0), (250.0, 2000.0), (2000.0, nyquist + 1.0)):
-            sel = (freqs >= lo) & (freqs < hi)
-            b_db = 10.0 * torch.log10(power[..., sel].mean(dim=-1, keepdim=True).clamp_min(1e-12))
-            rel_3.append((b_db - broadband_db) / 30.0)
+        profile_3 = compute_3band_profile_torch(x, sample_rate=sample_rate) / 30.0
 
         mag_sum = mag.sum(dim=-1, keepdim=True).clamp_min(1e-12)
         centroid = (mag * freqs).sum(dim=-1, keepdim=True) / mag_sum / nyquist
@@ -354,6 +465,6 @@ def compute_spectral_eq_features(
         flatness = torch.exp(log_mean) / arith_mean
 
         return torch.cat(
-            [*rel_8, *rel_3, centroid, rolloff, flatness, active.unsqueeze(-1)],
+            [*rel_8, profile_3, centroid, rolloff, flatness, active.unsqueeze(-1)],
             dim=-1,
         )

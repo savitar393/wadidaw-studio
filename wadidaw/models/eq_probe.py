@@ -1,9 +1,11 @@
-"""Pluggable Two-Branch 3-Band EQ model (`EQProbeModel`) for WadiDAW Studio Stage 2.
+"""Pluggable Two-Branch 3-Band EQ model (`EQProbeModel` v2) for WadiDAW Studio Stage 2.
 
-Implements the structured two-branch 3-band EQ architecture (`low`, `mid`, `high` per stem):
-    dev_pred = AudioEQBranch(waveform_16k, spectral_eq_features)   (zero-mean per stem)
-    tau_pred = TrainableIndoBertEQTextBranch(prompt)               (zero-mean per stem)
-    eq_pred  = clamp((tau_pred - corrective_strength * dev_pred) * active_mask, -9, +9)
+Implements the well-posed structured two-branch 3-band EQ architecture combining
+Reference Spectral Balance (Solution 1) and Differentiable Spectral Guardrail (Solution 2):
+    band_profile_pred = AudioEQBranch(waveform_16k, spectral_eq_features)  (observable 3-band profile)
+    tau_pred          = TrainableIndoBertEQTextBranch(prompt)              (zero-mean prompt intent)
+    eq_raw            = (tau_pred + gamma * (ref_mean - band_profile_pred)) * active_mask
+    eq_pred           = apply_eq_guardrail_torch(eq_raw, band_profile_pred, ref_mean, ref_std)
 
 Supported pluggable audio encoders:
 - `spectral_cnn`: Lightweight frequency-aware 2D log-mel CNN (~1.3M params, fast baseline).
@@ -29,10 +31,14 @@ import torch.nn.functional as F
 
 from wadidaw.data.features import BAND_EDGES_HZ, HOP_LENGTH, N_FFT, N_MELS, SAMPLE_RATE_MODEL, build_mel_filterbank
 from wadidaw.dsp_eq import (
+    DEFAULT_AUTO_TONE_GAMMA,
+    DEFAULT_GUARDRAIL_SIGMA,
     EQ_MAX_DB,
     EQ_MIN_DB,
+    MIN_REF_STD_DB,
     N_EQ_BANDS,
     N_SPECTRAL_EQ_FEATS,
+    apply_eq_guardrail_torch,
     center_eq_bands_torch,
     compute_3band_eq_transfer_torch,
     compute_spectral_eq_features,
@@ -61,9 +67,11 @@ DEFAULT_EQ_PROBE_CONFIG: dict[str, Any] = {
     "wd_text": 1e-2,
     "lr_head": 1e-3,
     "wd_head": 1e-4,
-    "lambda_dev": 0.2,
-    "lambda_tau": 0.2,
-    "lambda_spec": 0.1,
+    "auto_tone_gamma": DEFAULT_AUTO_TONE_GAMMA,
+    "guardrail_sigma": DEFAULT_GUARDRAIL_SIGMA,
+    "lambda_band": 0.5,
+    "lambda_tau": 1.0,
+    "lambda_spec": 0.15,
 }
 
 
@@ -342,7 +350,7 @@ def build_eq_encoder(
 
 
 class EQProbeModel(nn.Module):
-    """Structured Two-Branch 3-Band EQ model (`eq = tau - alpha * dev`)."""
+    """Structured Two-Branch 3-Band EQ v2 (`eq = guardrail(tau + gamma * (mu - B))`)."""
 
     audio_input_key = "waveform"
 
@@ -355,6 +363,8 @@ class EQProbeModel(nn.Module):
         load_pretrained_weights: bool = True,
         hf_assets_dir: Path | None = None,
         text_branch_override: nn.Module | None = None,
+        ref_mean: torch.Tensor | np.ndarray | None = None,
+        ref_std: torch.Tensor | np.ndarray | None = None,
     ) -> None:
         super().__init__()
         if mode not in ("bimodal", "audio_only", "text_only"):
@@ -364,6 +374,12 @@ class EQProbeModel(nn.Module):
         merged_cfg = {**DEFAULT_EQ_PROBE_CONFIG, **(dict(config) if config else {})}
         self.config = merged_cfg
         d = int(merged_cfg["d_model"])
+
+        # Train-only per-stem studio spectral reference statistics (saved inside state_dict)
+        self.register_buffer("ref_mean", torch.zeros((4, N_EQ_BANDS), dtype=torch.float32))
+        self.register_buffer("ref_std", torch.full((4, N_EQ_BANDS), 4.0, dtype=torch.float32))
+        if ref_mean is not None or ref_std is not None:
+            self.set_reference_stats(ref_mean, ref_std)
 
         if mode != "text_only":
             self.encoder = build_eq_encoder(
@@ -382,7 +398,7 @@ class EQProbeModel(nn.Module):
                 nn.Linear(d, d),
             )
             self.stem_norm = nn.LayerNorm(d)
-            self.dev_head = nn.Sequential(
+            self.band_profile_head = nn.Sequential(
                 nn.Linear(d, d),
                 nn.GELU(),
                 nn.Dropout(float(merged_cfg["dropout_audio"])),
@@ -394,7 +410,7 @@ class EQProbeModel(nn.Module):
             self.stem_embedding = None
             self.spectral_mlp = None
             self.stem_norm = None
-            self.dev_head = None
+            self.band_profile_head = None
 
         if mode != "audio_only":
             if text_branch_override is not None:
@@ -410,13 +426,31 @@ class EQProbeModel(nn.Module):
         else:
             self.text_branch = None
 
+    def set_reference_stats(
+        self,
+        ref_mean: torch.Tensor | np.ndarray | None = None,
+        ref_std: torch.Tensor | np.ndarray | None = None,
+    ) -> None:
+        """Set train-split per-stem reference spectral mean/std buffers `(4, 3)`."""
+        if ref_mean is not None:
+            m = torch.as_tensor(ref_mean, dtype=torch.float32, device=self.ref_mean.device)
+            if m.shape != (4, N_EQ_BANDS):
+                raise ValueError(f"Expected ref_mean shape (4, {N_EQ_BANDS}), got {tuple(m.shape)}.")
+            self.ref_mean.copy_(center_eq_bands_torch(m))
+        if ref_std is not None:
+            s = torch.as_tensor(ref_std, dtype=torch.float32, device=self.ref_std.device)
+            if s.shape != (4, N_EQ_BANDS):
+                raise ValueError(f"Expected ref_std shape (4, {N_EQ_BANDS}), got {tuple(s.shape)}.")
+            self.ref_std.copy_(s.clamp_min(MIN_REF_STD_DB))
+
     def forward(
         self,
         audio_input: torch.Tensor,
         prompts: Sequence[str],
         active_mask: torch.Tensor | None = None,
         *,
-        corrective_strength: float = 1.0,
+        auto_tone_gamma: float | None = None,
+        guardrail_sigma: float | None = None,
         clamp_output: bool = False,
     ) -> dict[str, torch.Tensor]:
         device = audio_input.device
@@ -427,28 +461,52 @@ class EQProbeModel(nn.Module):
             mask = torch.ones((bsz, 4), device=device, dtype=torch.float32)
         mask_3d = mask.unsqueeze(-1)  # (B, 4, 1)
 
-        dev_pred = torch.zeros((bsz, 4, N_EQ_BANDS), device=device, dtype=torch.float32)
-        if self.mode != "text_only" and self.encoder is not None:
+        ref_mean = self.ref_mean.to(device=device, dtype=torch.float32).unsqueeze(0)  # (1, 4, 3)
+        ref_std = self.ref_std.to(device=device, dtype=torch.float32).unsqueeze(0)
+
+        band_profile_pred = ref_mean.expand(bsz, -1, -1).clone() * mask_3d
+        if self.mode != "text_only" and self.encoder is not None and self.band_profile_head is not None:
             spec_feats = compute_spectral_eq_features(audio_input).to(dtype=audio_input.dtype)
             tokens = self.encoder(audio_input)
             h = self.enc_proj(tokens) + self.stem_embedding + self.spectral_mlp(spec_feats).unsqueeze(2)
-            raw_dev = self.dev_head(self.stem_norm(h.mean(dim=2)))
-            dev_pred = center_eq_bands_torch(6.0 * torch.tanh(center_eq_bands_torch(raw_dev) / 6.0))
-            dev_pred = dev_pred.float() * mask_3d
+            raw_b = self.band_profile_head(self.stem_norm(h.mean(dim=2)))
+            band_profile_pred = center_eq_bands_torch(24.0 * torch.tanh(center_eq_bands_torch(raw_b) / 24.0))
+            band_profile_pred = band_profile_pred.float() * mask_3d
 
         tau_pred = torch.zeros((bsz, 4, N_EQ_BANDS), device=device, dtype=torch.float32)
         if self.mode != "audio_only" and self.text_branch is not None:
             raw_tau = self.text_branch(prompts, device)
             tau_pred = center_eq_bands_torch(raw_tau.float()) * mask_3d
 
-        alpha = float(corrective_strength)
-        eq_pred = (tau_pred - alpha * dev_pred) * mask_3d
+        gamma = float(
+            self.config.get("auto_tone_gamma", DEFAULT_AUTO_TONE_GAMMA)
+            if auto_tone_gamma is None
+            else auto_tone_gamma
+        )
+        k_guard = float(
+            self.config.get("guardrail_sigma", DEFAULT_GUARDRAIL_SIGMA)
+            if guardrail_sigma is None
+            else guardrail_sigma
+        )
+
+        eq_raw = (tau_pred + gamma * (ref_mean - band_profile_pred)) * mask_3d
+        eq_pred = (
+            apply_eq_guardrail_torch(
+                eq_raw,
+                band_profile_pred,
+                ref_mean,
+                ref_std,
+                guardrail_sigma=k_guard,
+            )
+            * mask_3d
+        )
         if clamp_output or not self.training:
             eq_pred = eq_pred.clamp(EQ_MIN_DB, EQ_MAX_DB)
 
         return {
             "eq_pred": eq_pred.float(),
-            "dev_pred": dev_pred.float(),
+            "eq_raw_pred": eq_raw.float(),
+            "band_profile_pred": band_profile_pred.float(),
             "tau_pred": tau_pred.float(),
         }
 
@@ -466,7 +524,7 @@ class EQProbeModel(nn.Module):
                     "weight_decay": float(cfg["wd_audio"]),
                 }
             )
-            for mod in (self.enc_proj, self.spectral_mlp, self.stem_norm, self.dev_head):
+            for mod in (self.enc_proj, self.spectral_mlp, self.stem_norm, self.band_profile_head):
                 if mod is not None:
                     head_params.extend(mod.parameters())
             if self.stem_embedding is not None:
@@ -500,24 +558,24 @@ def compute_eq_loss(
     *,
     waveform: torch.Tensor,
     eq_target: torch.Tensor,
-    e0_db: torch.Tensor,
+    band_profile_true: torch.Tensor,
     tau_target: torch.Tensor,
     active_mask: torch.Tensor,
-    lambda_dev: float = 0.2,
-    lambda_tau: float = 0.2,
-    lambda_spec: float = 0.1,
+    lambda_band: float = 0.5,
+    lambda_tau: float = 1.0,
+    lambda_spec: float = 0.15,
     sample_rate: int = SAMPLE_RATE_MODEL,
 ) -> dict[str, torch.Tensor]:
-    """Compute multi-term 3-band EQ loss including differentiable 8-band spectral consistency."""
+    """Compute high-SNR EQ v2 multi-term loss with observable band profile and spectral matching."""
     eq_pred = outputs["eq_pred"].float()
-    dev_pred = outputs["dev_pred"].float()
+    band_pred = outputs["band_profile_pred"].float()
     tau_pred = outputs["tau_pred"].float()
 
     m = active_mask.to(device=eq_pred.device, dtype=torch.float32).unsqueeze(-1)  # (B, 4, 1)
     denom_3 = (m.sum() * float(N_EQ_BANDS)).clamp_min(1.0)
 
     loss_eq = (F.smooth_l1_loss(eq_pred, eq_target.float(), beta=0.5, reduction="none") * m).sum() / denom_3
-    loss_dev = (F.smooth_l1_loss(dev_pred, e0_db.float(), beta=0.5, reduction="none") * m).sum() / denom_3
+    loss_band = (F.smooth_l1_loss(band_pred, band_profile_true.float(), beta=0.5, reduction="none") * m).sum() / denom_3
     loss_tau = (F.smooth_l1_loss(tau_pred, tau_target.float(), beta=0.5, reduction="none") * m).sum() / denom_3
 
     if float(lambda_spec) > 0.0:
@@ -548,11 +606,11 @@ def compute_eq_loss(
     else:
         loss_spec = torch.zeros((), device=eq_pred.device, dtype=torch.float32)
 
-    total = loss_eq + float(lambda_dev) * loss_dev + float(lambda_tau) * loss_tau + float(lambda_spec) * loss_spec
+    total = loss_eq + float(lambda_band) * loss_band + float(lambda_tau) * loss_tau + float(lambda_spec) * loss_spec
     return {
         "loss": total,
         "loss_eq": loss_eq.detach(),
-        "loss_dev": loss_dev.detach(),
+        "loss_band": loss_band.detach(),
         "loss_tau": loss_tau.detach(),
         "loss_spec": loss_spec.detach(),
     }
