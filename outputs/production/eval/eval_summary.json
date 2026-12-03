@@ -1,0 +1,75 @@
+{
+  "checkpoint": "/content/wadidaw-studio/outputs/production/ast_indobert_prod_best.pt",
+  "encoder": "ast",
+  "best_epoch": 12,
+  "overall": [
+    {
+      "split": "test_human",
+      "gain_saturation_pct": 0.25,
+      "sample_count": 200,
+      "mae_db": 0.2999,
+      "rmse_db": 0.51,
+      "bias_db": 0.0002,
+      "max_error_db": 3.0474,
+      "r2": 0.9873,
+      "pearson_r": 0.9937,
+      "spearman_rho": 0.9923,
+      "success_rate_1db": 94.0,
+      "mae_per_stem_db": {
+        "vocals": 0.3568,
+        "drums": 0.2556,
+        "bass": 0.2228,
+        "other": 0.3643
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.5731,
+        "drums": 0.3973,
+        "bass": 0.3262,
+        "other": 0.669
+      },
+      "band_mae_db": 0.1829,
+      "band_mse_norm": 0.000731,
+      "worst_band_error_db": 0.3385,
+      "log_spectral_distance_db": 0.2298,
+      "success_rate_band_001": 98.5,
+      "balance_mae_db": 0.3134,
+      "intent_direction_acc": 93.75,
+      "instruction_adherence": 90.0
+    },
+    {
+      "split": "test_synthetic",
+      "gain_saturation_pct": 0.14,
+      "sample_count": 4000,
+      "mae_db": 0.4384,
+      "rmse_db": 0.9644,
+      "bias_db": -0.0005,
+      "max_error_db": 8.0819,
+      "r2": 0.9581,
+      "pearson_r": 0.9789,
+      "spearman_rho": 0.9768,
+      "success_rate_1db": 87.28,
+      "mae_per_stem_db": {
+        "vocals": 0.3762,
+        "drums": 0.5328,
+        "bass": 0.3697,
+        "other": 0.4752
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.7247,
+        "drums": 1.3459,
+        "bass": 0.7282,
+        "other": 0.9238
+      },
+      "band_mae_db": 0.2779,
+      "band_mse_norm": 0.002348,
+      "worst_band_error_db": 0.4804,
+      "log_spectral_distance_db": 0.3365,
+      "success_rate_band_001": 93.0,
+      "balance_mae_db": 0.4424,
+      "intent_direction_acc": 94.17,
+      "instruction_adherence": 86.33
+    }
+  ],
+  "clipping": [],
+  "out_dir": "/content/wadidaw-studio/outputs/production/eval"
+}
