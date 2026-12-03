@@ -10,29 +10,37 @@ export const STEM_META: Record<
     label: "Vocals",
     shortLabel: "VOC",
     description: "Vokal utama & harmoni suara",
-    dotClass: "bg-sky-400",
+    dotClass: "bg-sky-500",
   },
   drums: {
     label: "Drums",
     shortLabel: "DRM",
     description: "Kick, snare, hi-hat & perkusi",
-    dotClass: "bg-amber-400",
+    dotClass: "bg-amber-500",
   },
   bass: {
     label: "Bass",
     shortLabel: "BAS",
     description: "Lini bass & frekuensi rendah",
-    dotClass: "bg-emerald-400",
+    dotClass: "bg-emerald-500",
   },
   other: {
     label: "Other",
     shortLabel: "OTH",
     description: "Gitar, piano, synth & pengiring",
-    dotClass: "bg-violet-400",
+    dotClass: "bg-violet-500",
   },
 };
 
-export type AnalysisMode = "auto_active" | "multi_window" | "manual";
+export type AnalysisMode = "auto_active" | "full_sliding" | "manual";
+export type UserRole = "user" | "admin";
+export type PageTab = "home" | "explore" | "library" | "profile";
+
+export interface ManualInterval {
+  id: string;
+  startSec: number;
+  endSec: number;
+}
 
 export interface ModelInfo {
   id: string;
@@ -53,9 +61,25 @@ export interface HealthResponse {
   musdb_demo_available: boolean;
 }
 
+export interface DemoTrackInfo {
+  name: string;
+  artist: string;
+  title: string;
+  duration_sec: number;
+}
+
+export interface PromptRecipe {
+  id: string;
+  title: string;
+  category: string;
+  prompt: string;
+}
+
 export interface PresetsResponse {
   prompts: string[];
+  prompt_recipes: PromptRecipe[];
   demo_songs: string[];
+  demo_tracks: DemoTrackInfo[];
 }
 
 export interface AudioSafetyMetrics {
@@ -89,6 +113,7 @@ export interface MixResponse {
   metrics: AudioSafetyMetrics;
   mixed_audio_url: string;
   original_audio_url: string;
+  saved_history_id: number | null;
 }
 
 export interface RerenderResponse {
@@ -99,4 +124,50 @@ export interface RerenderResponse {
   metrics: AudioSafetyMetrics;
   mixed_audio_url: string;
   version: number;
+}
+
+export interface UserPublic {
+  id: number;
+  email: string;
+  display_name: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: number;
+  mix_count: number;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: "bearer";
+  user: UserPublic;
+}
+
+export interface MixHistoryItem {
+  id: number;
+  user_id: number;
+  owner_name: string;
+  owner_email: string;
+  track_title: string;
+  source_mode: string;
+  demo_song: string | null;
+  prompt: string;
+  model_id: string;
+  model_used: string;
+  analysis_mode: string;
+  analysis_windows_sec: number[];
+  gains_db: Record<StemKey, number>;
+  metrics: AudioSafetyMetrics;
+  duration_sec: number;
+  latency_ms: number;
+  created_at: number;
+}
+
+export interface AdminOverviewResponse {
+  total_users: number;
+  active_users: number;
+  admin_users: number;
+  total_mixes: number;
+  mixes_by_model: Record<string, number>;
+  device: string;
+  active_model_label: string;
 }

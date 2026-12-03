@@ -1,87 +1,68 @@
-import { Cpu, SlidersHorizontal } from "lucide-react";
-import type { HealthResponse, ModelInfo } from "../types/api";
+import { Moon, Sun } from "lucide-react";
+import logoImg from "../assets/logo.png";
 
 interface TopBarProps {
-  health: HealthResponse | null;
-  models: ModelInfo[];
-  selectedModelId: string;
-  onSelectModel: (modelId: string) => void;
-  apiError: string | null;
+  isScrolled: boolean;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
 }
 
-export function TopBar({
-  health,
-  models,
-  selectedModelId,
-  onSelectModel,
-  apiError,
-}: TopBarProps) {
-  const isOnline = health !== null && !apiError;
+export function TopBar({ isScrolled, theme, onToggleTheme }: TopBarProps) {
+  const isDark = theme === "dark";
 
   return (
-    <header className="sticky top-0 z-20 border-b border-[#262d3b] bg-[#12161e]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-400">
-            <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-base font-semibold tracking-tight text-slate-100">
-              WadiDAW Studio
-            </h1>
-            <p className="text-xs text-slate-400">
-              Automatic Gain Staging Berbasis Instruksi Teks Bahasa Indonesia
-            </p>
-          </div>
+    <header
+      className={`sticky top-0 z-30 w-full shrink-0 transition-all duration-300 md:static ${
+        isScrolled
+          ? "bg-gradient-to-b from-[#e4f2ff]/85 via-[#e4f2ff]/52 to-transparent backdrop-blur-md dark:from-[#061238]/80 dark:via-[#061238]/48 dark:to-transparent"
+          : "bg-transparent"
+      }`}
+    >
+      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-end justify-between gap-4 px-5 pt-6 pb-5 sm:px-8 sm:pt-8 sm:pb-6 lg:px-10">
+        {/* Editorial wordmark with royal-blue headphones W logo replacing the first W */}
+        <div>
+          <h1 className="flex items-baseline text-[32px] leading-none font-extrabold tracking-[-0.03em] text-[#111626] dark:text-white sm:text-[40px]">
+            <img
+              src={logoImg}
+              alt="W"
+              className="mr-[1px] inline-block h-[43px] w-auto shrink-0 select-none drop-shadow-[0_4px_10px_rgba(19,72,216,0.18)] dark:brightness-125 dark:drop-shadow-[0_0_14px_rgba(147,197,253,0.6)] sm:h-[53px]"
+            />
+            <span>ADIDAW</span>
+          </h1>
+          <p className="mt-2 text-[11px] font-medium tracking-[0.28em] text-[#3b4b69] uppercase dark:text-blue-100/75">
+            Text-Guided Gain Staging Studio
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-slate-400">
-            <span className="hidden sm:inline">Model:</span>
-            <select
-              aria-label="Pilih checkpoint model"
-              value={selectedModelId}
-              onChange={(e) => onSelectModel(e.target.value)}
-              disabled={models.length === 0}
-              className="cursor-pointer rounded-md border border-[#2d3545] bg-[#1a202c] px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400/25 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {models.length === 0 ? (
-                <option value="auto">Memuat daftar model...</option>
-              ) : (
-                models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))
-              )}
-            </select>
-          </label>
-
-          <div
-            className="flex items-center gap-1.5 rounded-md border border-[#2a3140] bg-[#161a22] px-2.5 py-1.5 text-xs text-slate-300"
-            title="Perangkat inferensi backend"
-          >
-            <Cpu className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-            <span className="font-mono-num uppercase">
-              {health ? health.device : "..."}
-            </span>
+        {/* Right editorial caption + icon-only Light/Dark mode toggle */}
+        <div className="flex items-center gap-4">
+          <div className="text-left sm:text-right">
+            <p className="text-[10px] leading-[1.65] font-medium tracking-[0.2em] text-[#3b4b69] uppercase dark:text-blue-100/70">
+              A Quieter Way
+              <br className="hidden sm:inline" />{" "}
+              To Balance Stems
+            </p>
+            <div className="mt-2 flex sm:justify-end">
+              <span
+                className="inline-block h-[2px] w-7 rounded-full bg-[#1348d8]/85 dark:bg-[#60a5fa]/90 dark:shadow-[0_0_10px_rgba(96,165,250,0.75)]"
+                aria-hidden="true"
+              />
+            </div>
           </div>
 
-          <div
-            className="flex items-center gap-2 rounded-md border border-[#2a3140] bg-[#161a22] px-2.5 py-1.5 text-xs"
-            role="status"
-            aria-live="polite"
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-pressed={isDark}
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/85 bg-white/65 text-[#111626] shadow-[0_6px_18px_rgba(32,74,150,0.12)] backdrop-blur-xl transition-all duration-200 hover:scale-105 hover:bg-white/85 active:scale-95 dark:border-white/20 dark:bg-white/10 dark:text-[#93c5fd] dark:shadow-[0_6px_20px_rgba(2,6,23,0.45)] dark:hover:bg-white/18 dark:hover:text-white"
           >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isOnline ? "bg-emerald-400" : "bg-red-500"
-              }`}
-              aria-hidden="true"
-            />
-            <span className={isOnline ? "text-slate-200" : "text-red-300"}>
-              {isOnline ? "API Siap" : "API Terputus"}
-            </span>
-          </div>
+            {isDark ? (
+              <Sun className="h-[17px] w-[17px]" aria-hidden="true" />
+            ) : (
+              <Moon className="h-[17px] w-[17px]" aria-hidden="true" />
+            )}
+          </button>
         </div>
       </div>
     </header>

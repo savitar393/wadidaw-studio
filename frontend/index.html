@@ -1,17 +1,25 @@
 <!doctype html>
-<html lang="id" class="dark">
+<html lang="id">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WadiDAW Studio | Automatic Gain Staging</title>
+    <link rel="icon" type="image/png" href="/src/assets/logo.png" />
+    <title>WadiDAW · Text-Guided Gain Staging Studio</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <script>
+      try {
+        if (localStorage.getItem("wadidaw_theme") === "dark") {
+          document.documentElement.classList.add("dark");
+        }
+      } catch {}
+    </script>
   </head>
-  <body class="bg-[#0e1116] text-slate-100 antialiased selection:bg-sky-500/30 selection:text-sky-100">
+  <body class="bg-[#dceeff] text-[#111626] antialiased selection:bg-[#1348d8]/20 selection:text-[#1348d8] dark:bg-[#040b24] dark:text-[#f6f9ff] dark:selection:bg-[#60a5fa]/35 dark:selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

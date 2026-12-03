@@ -31,6 +31,47 @@ EXAMPLE_PROMPTS: tuple[str, ...] = (
     "suara penyanyi lebih maju dan hangat, ketukan drum cukup mundur, bass tetap seimbang",
     "instrumen pengiring paling menonjol di depan, vokal agak mundur, drum dan bass seimbang",
     "jaga seluruh elemen vokal, drum, bass, dan instrumen pengiring agar seimbang natural",
+    "tonjolkan bass paling dominan, drum sedikit lebih terasa, instrumen pengiring lebih pelan",
+    "buat vokal dan drum sama-sama maju bertenaga, bass sedikit turun, pengiring tetap rapi",
+)
+
+PROMPT_RECIPES: tuple[dict[str, str], ...] = (
+    {
+        "id": "vocal-lead",
+        "title": "Vocal Spotlight",
+        "category": "Vokal",
+        "prompt": "vokal paling menonjol, bass agak mundur, drum seimbang",
+    },
+    {
+        "id": "punchy-groove",
+        "title": "Punchy Drum & Bass",
+        "category": "Ritme",
+        "prompt": "buat drum lebih maju, bass sedikit lebih maju, instrumen pengiring lebih mundur",
+    },
+    {
+        "id": "warm-intimate",
+        "title": "Intimate Ballad",
+        "category": "Akustik",
+        "prompt": "suara penyanyi lebih maju dan hangat, ketukan drum cukup mundur, bass tetap seimbang",
+    },
+    {
+        "id": "instrumental-focus",
+        "title": "Instrumental Showcase",
+        "category": "Instrumen",
+        "prompt": "instrumen pengiring paling menonjol di depan, vokal agak mundur, drum dan bass seimbang",
+    },
+    {
+        "id": "natural-ref",
+        "title": "Natural Reference",
+        "category": "Seimbang",
+        "prompt": "jaga seluruh elemen vokal, drum, bass, dan instrumen pengiring agar seimbang natural",
+    },
+    {
+        "id": "deep-bass",
+        "title": "Deep Low-End Focus",
+        "category": "Bass",
+        "prompt": "tonjolkan bass paling dominan, drum sedikit lebih terasa, instrumen pengiring lebih pelan",
+    },
 )
 
 
@@ -63,16 +104,18 @@ def _infer_model_descriptor(path: Path, source_group: str) -> DiscoveredModel:
 
     if stem == "ast_indobert_prod_best":
         priority = 1
-        label = "AST + IndoBERT (Production >5 ep)"
+        label = "AST + IndoBERT"
     elif stem.startswith("bimodal_final_ast"):
         priority = 2
-        label = f"AST + IndoBERT ({stem})"
+        label = f"AST + IndoBERT ({stem.replace('bimodal_final_', '')})"
     elif source_group == "production":
         priority = 5
-        label = f"{(encoder or 'Model').upper()} Production ({stem})"
+        enc_label = (encoder or "Model").upper()
+        label = f"{enc_label} + IndoBERT ({stem})"
     elif source_group == "experiments_full":
         priority = 10
-        label = f"{(encoder or 'Model').upper()} Experiment ({stem})"
+        enc_label = (encoder or "Model").upper()
+        label = f"{enc_label} Experiment ({stem})"
     else:
         priority = 20
         label = f"Legacy {stem.replace('_best', '').upper()}"
@@ -116,9 +159,9 @@ class ModelRegistry:
                 found.append(_infer_model_descriptor(rp, group))
 
         if self.production_dir.is_dir():
-            _collect(list(self.production_dir.glob("*.pt")), "production")
+            _collect(list(self.production_dir.rglob("*.pt")), "production")
         if self.experiments_dir.is_dir():
-            _collect(list(self.experiments_dir.glob("*/checkpoints/*.pt")), "experiments_full")
+            _collect(list(self.experiments_dir.rglob("*.pt")), "experiments_full")
         if self.legacy_dir.is_dir():
             _collect(list(self.legacy_dir.glob("*_best.pt")), "legacy")
 
@@ -126,7 +169,7 @@ class ModelRegistry:
         found.append(
             DiscoveredModel(
                 id="dsp_fallback",
-                label="DSP + Indonesian Rule Parser (Fallback)",
+                label="DSP Rule Parser",
                 kind="dsp_fallback",
                 encoder=None,
                 path=None,
@@ -167,6 +210,31 @@ def list_demo_test_songs(musdb_root: Path = MUSDB_ROOT) -> list[Path]:
         if p.is_dir() and all((p / f"{stem}.wav").is_file() for stem in STEM_NAMES):
             valid.append(p)
     return valid
+
+
+def list_demo_track_infos(musdb_root: Path = MUSDB_ROOT) -> list[dict[str, Any]]:
+    """Return MUSDB18-HQ test track metadata including exact duration read from WAV headers."""
+    tracks: list[dict[str, Any]] = []
+    for song_dir in list_demo_test_songs(musdb_root):
+        name = song_dir.name
+        if " - " in name:
+            artist, title = name.split(" - ", 1)
+        else:
+            artist, title = "MUSDB18-HQ", name
+        try:
+            info = sf.info(song_dir / "vocals.wav")
+            duration_sec = round(float(info.frames) / float(max(info.samplerate, 1)), 2)
+        except Exception:
+            duration_sec = 0.0
+        tracks.append(
+            {
+                "name": name,
+                "artist": artist.strip(),
+                "title": title.strip(),
+                "duration_sec": duration_sec,
+            }
+        )
+    return tracks
 
 
 @dataclass

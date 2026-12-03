@@ -15,7 +15,7 @@ import threading
 import time
 from math import gcd
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import soundfile as sf
@@ -181,11 +181,19 @@ def select_analysis_windows(
     *,
     analysis_mode: str = "auto_active",
     analysis_start_sec: float = 0.0,
-    max_windows: int = 3,
+    analysis_end_sec: float | None = None,
+    analysis_intervals_sec: Sequence[tuple[float, float]] | None = None,
     duration_sec: float = EXCERPT_DURATION_SEC,
     active_threshold_db: float = ACTIVE_THRESHOLD_DB,
 ) -> list[int]:
-    """Choose 1 or more 8-second start frame indices for gain analysis."""
+    """Choose 1 or more 8-second start frame indices for gain analysis.
+
+    Supported modes:
+    - ``auto_active``: single most-active 8-second window across the full song.
+    - ``full_sliding``: non-overlapping 8-second windows covering all active parts of the full song.
+    - ``manual``: 1 or more 8-second windows covering `[analysis_start_sec, analysis_end_sec]`
+      or multiple disjoint intervals provided via `analysis_intervals_sec`.
+    """
     total_frames = len(stems_stereo["vocals"])
     win_frames = int(round(duration_sec * sample_rate))
     max_start = max(0, total_frames - win_frames)
@@ -194,56 +202,79 @@ def select_analysis_windows(
         return [0]
 
     if analysis_mode == "manual":
-        start = min(max(0, int(round(analysis_start_sec * sample_rate))), max_start)
-        return [start]
+        min_tail_gap = int(round(2.0 * sample_rate))
 
-    stride_frames = max(1, int(round(2.0 * sample_rate)))
-    starts = np.arange(0, max_start + 1, stride_frames, dtype=np.int64)
-    if starts[-1] != max_start:
-        starts = np.append(starts, max_start)
+        def _tile_span(s_sec: float, e_sec: float | None) -> list[int]:
+            start = min(max(0, int(round(s_sec * sample_rate))), max_start)
+            if e_sec is None:
+                return [start]
+            end_frame = min(total_frames, max(start + win_frames, int(round(e_sec * sample_rate))))
+            last_start = min(max_start, max(start, end_frame - win_frames))
+            if last_start <= start:
+                return [start]
+            wins = list(range(start, last_start + 1, win_frames))
+            if last_start - wins[-1] >= min_tail_gap:
+                wins.append(last_start)
+            return wins
 
-    stem_db_cols = []
-    for name in STEM_NAMES:
-        mono = stems_stereo[name].mean(axis=1, dtype=np.float64)
-        cs = np.concatenate(([0.0], np.cumsum(np.square(mono))))
-        mean_sq = (cs[starts + win_frames] - cs[starts]) / float(win_frames)
-        stem_db_cols.append(10.0 * np.log10(np.maximum(mean_sq, 1e-10)))
+        if analysis_intervals_sec:
+            collected: list[int] = []
+            seen: set[int] = set()
+            for s_sec, e_sec in sorted(analysis_intervals_sec, key=lambda pair: (float(pair[0]), float(pair[1]))):
+                for frame_idx in _tile_span(float(s_sec), float(e_sec)):
+                    if frame_idx not in seen:
+                        seen.add(frame_idx)
+                        collected.append(frame_idx)
+            return sorted(collected) if collected else [0]
 
-    loudness_mat = np.stack(stem_db_cols, axis=1)  # (C, 4)
-    active_mat = loudness_mat > float(active_threshold_db)
-    active_counts = active_mat.sum(axis=1)
-    # Rank by (number of active stems, minimum active loudness, mean loudness)
-    min_active_db = np.array(
-        [
-            float(np.min(loudness_mat[i, active_mat[i]])) if active_counts[i] > 0 else -100.0
-            for i in range(len(starts))
-        ],
-        dtype=np.float64,
-    )
-    mean_db = loudness_mat.mean(axis=1)
+        return _tile_span(analysis_start_sec, analysis_end_sec)
+
+    def _window_loudness_matrix(starts_arr: np.ndarray) -> np.ndarray:
+        cols = []
+        for name in STEM_NAMES:
+            mono = stems_stereo[name].mean(axis=1, dtype=np.float64)
+            cs = np.concatenate(([0.0], np.cumsum(np.square(mono))))
+            mean_sq = (cs[starts_arr + win_frames] - cs[starts_arr]) / float(win_frames)
+            cols.append(10.0 * np.log10(np.maximum(mean_sq, 1e-10)))
+        return np.stack(cols, axis=1)
+
+    if analysis_mode == "full_sliding":
+        starts_list = list(range(0, max_start + 1, win_frames))
+        min_tail_gap = int(round(2.0 * sample_rate))
+        if max_start - starts_list[-1] >= min_tail_gap:
+            starts_list.append(max_start)
+        starts_arr = np.asarray(starts_list, dtype=np.int64)
+        loudness_mat = _window_loudness_matrix(starts_arr)
+        active_any = (loudness_mat > float(active_threshold_db)).any(axis=1)
+        active_starts = [int(s) for s, ok in zip(starts_arr, active_any) if ok]
+        return active_starts if active_starts else [0]
 
     if analysis_mode == "auto_active":
+        stride_frames = max(1, int(round(2.0 * sample_rate)))
+        starts = np.arange(0, max_start + 1, stride_frames, dtype=np.int64)
+        if starts[-1] != max_start:
+            starts = np.append(starts, max_start)
+
+        loudness_mat = _window_loudness_matrix(starts)
+        active_mat = loudness_mat > float(active_threshold_db)
+        active_counts = active_mat.sum(axis=1)
+        min_active_db = np.array(
+            [
+                float(np.min(loudness_mat[i, active_mat[i]])) if active_counts[i] > 0 else -100.0
+                for i in range(len(starts))
+            ],
+            dtype=np.float64,
+        )
+        mean_db = loudness_mat.mean(axis=1)
         best_idx = max(
             range(len(starts)),
             key=lambda i: (int(active_counts[i]), float(min_active_db[i]), float(mean_db[i])),
         )
         return [int(starts[best_idx])]
 
-    if analysis_mode == "multi_window":
-        n_target = max(1, int(max_windows))
-        best_count = int(active_counts.max())
-        pool = np.flatnonzero(active_counts == best_count)
-        if len(pool) <= n_target:
-            return [int(starts[i]) for i in pool]
-        positions = np.linspace(0, len(pool) - 1, n_target)
-        chosen: list[int] = []
-        for pos in positions:
-            sf_idx = int(starts[int(pool[int(round(pos))])])
-            if sf_idx not in chosen:
-                chosen.append(sf_idx)
-        return chosen
-
-    raise ValueError(f"Unsupported analysis_mode: {analysis_mode!r}")
+    raise ValueError(
+        f"Unsupported analysis_mode: {analysis_mode!r}. Expected 'auto_active', 'full_sliding', or 'manual'."
+    )
 
 
 def apply_headroom_limiter(
@@ -343,7 +374,11 @@ def _infer_single_window(
     prompt: str,
     model: torch.nn.Module | None,
     device: torch.device | str,
+    *,
+    cached_raw_r: torch.Tensor | None = None,
 ) -> dict[str, Any]:
+    from wadidaw.models.encoder_probe import EncoderProbeModel, compute_level_features
+
     stems_16k = [resample_to_16k_mono(stems_stereo_window[name], orig_sr=sr) for name in STEM_NAMES]
     stems_16k_arr = np.stack(stems_16k, axis=0)  # (4, 128000)
     loudness_dsp = measure_loudness_db(stems_16k_arr)
@@ -354,34 +389,53 @@ def _infer_single_window(
     pans_vec = np.zeros(4, dtype=np.float32)
 
     if model is not None:
-        mask_tensor = torch.from_numpy(mask_np).unsqueeze(0).to(device=device)
+        dev = torch.device(device)
+        mask_tensor = torch.from_numpy(mask_np).unsqueeze(0).to(device=dev)
         audio_key = getattr(model, "audio_input_key", "audio")
 
-        if audio_key == "waveform":
-            audio_tensor = torch.from_numpy(stems_16k_arr).unsqueeze(0).to(device=device, dtype=torch.float32)
-        elif audio_key == "openl3":
-            target_frames = int(
-                getattr(getattr(model, "audio_tokenizer", None), "n_temporal_tokens", OPENL3_FRAMES)
-            )
-            openl3_arr = extract_openl3_embeddings(
-                stems_stereo=dict(stems_stereo_window),
-                orig_sr=sr,
-                target_frames=target_frames,
-            )
-            audio_tensor = torch.from_numpy(openl3_arr).unsqueeze(0).to(device=device, dtype=torch.float32)
+        if isinstance(model, EncoderProbeModel) and cached_raw_r is not None:
+            # Fast multi-window path: reuse precomputed IndoBERT raw_r, run audio encoder once per window
+            audio_tensor = torch.from_numpy(stems_16k_arr).unsqueeze(0).to(device=dev, dtype=torch.float32)
+            mask_f = mask_tensor.to(dtype=torch.float32)
+            count = mask_f.sum(dim=1, keepdim=True).clamp_min(1.0)
+            l_pred = torch.zeros((1, 4), device=dev)
+            if model.mode != "text_only" and model.encoder is not None:
+                level = compute_level_features(audio_tensor)
+                tokens = model.encoder(audio_tensor)
+                h = model.enc_proj(tokens) + model.stem_embedding + model.level_mlp(level).unsqueeze(2)
+                l_pred = model.loudness_head(model.stem_norm(h.mean(dim=2))).squeeze(-1)
+            l_ref = (l_pred * mask_f).sum(dim=1, keepdim=True) / count
+            r_pred = (cached_raw_r - (cached_raw_r * mask_f).sum(dim=1, keepdim=True) / count) * mask_f
+            g_pred = ((l_ref + r_pred - l_pred) * mask_f).clamp(GAIN_MIN_DB, GAIN_MAX_DB)
+            gains_vec = g_pred.float().squeeze(0).detach().cpu().numpy().astype(np.float32)
+            loudness_pred_vec = l_pred.float().squeeze(0).detach().cpu().numpy().astype(np.float32)
+            balance_pred_vec = r_pred.float().squeeze(0).detach().cpu().numpy().astype(np.float32)
         else:
-            logmel_db = extract_logmel_stems(stems_16k_arr)
-            audio_norm = normalize_logmel_for_model(logmel_db)
-            audio_tensor = torch.from_numpy(audio_norm).unsqueeze(0).to(device=device, dtype=torch.float32)
+            if audio_key == "waveform":
+                audio_tensor = torch.from_numpy(stems_16k_arr).unsqueeze(0).to(device=dev, dtype=torch.float32)
+            elif audio_key == "openl3":
+                target_frames = int(
+                    getattr(getattr(model, "audio_tokenizer", None), "n_temporal_tokens", OPENL3_FRAMES)
+                )
+                openl3_arr = extract_openl3_embeddings(
+                    stems_stereo=dict(stems_stereo_window),
+                    orig_sr=sr,
+                    target_frames=target_frames,
+                )
+                audio_tensor = torch.from_numpy(openl3_arr).unsqueeze(0).to(device=dev, dtype=torch.float32)
+            else:
+                logmel_db = extract_logmel_stems(stems_16k_arr)
+                audio_norm = normalize_logmel_for_model(logmel_db)
+                audio_tensor = torch.from_numpy(audio_norm).unsqueeze(0).to(device=dev, dtype=torch.float32)
 
-        outputs = model(audio_tensor, [prompt], active_mask=mask_tensor, clamp_output=True)
-        gains_vec = outputs["gains_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
-        if "pans_pred" in outputs:
-            pans_vec = outputs["pans_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
-        if "loudness_pred" in outputs:
-            loudness_pred_vec = outputs["loudness_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
-        if "balance_pred" in outputs:
-            balance_pred_vec = outputs["balance_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+            outputs = model(audio_tensor, [prompt], active_mask=mask_tensor, clamp_output=True)
+            gains_vec = outputs["gains_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+            if "pans_pred" in outputs:
+                pans_vec = outputs["pans_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+            if "loudness_pred" in outputs:
+                loudness_pred_vec = outputs["loudness_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+            if "balance_pred" in outputs:
+                balance_pred_vec = outputs["balance_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
     else:
         parsed_prompt = parse_prompt_to_balance(prompt)
         targets = compute_gain_targets(
@@ -411,7 +465,9 @@ def predict_and_render_mix(
     analysis_start_sec: float = 0.0,
     max_render_duration_sec: float | None = None,
     *,
-    analysis_mode: str = "auto_active",
+    analysis_mode: str | None = None,
+    analysis_end_sec: float | None = None,
+    analysis_intervals_sec: Sequence[tuple[float, float]] | None = None,
     enable_limiter: bool = False,
     target_peak_dbfs: float = -1.0,
     include_original_mix: bool = False,
@@ -421,6 +477,8 @@ def predict_and_render_mix(
     Note: `enable_limiter` defaults to `False` on the low-level function to preserve exact
     backward compatibility with unit tests, while the FastAPI layer defaults it to `True`.
     """
+    from wadidaw.models.encoder_probe import EncoderProbeModel
+
     t0 = time.perf_counter()
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Prompt teks Bahasa Indonesia tidak boleh kosong.")
@@ -429,13 +487,20 @@ def predict_and_render_mix(
     full_frames = len(stems_full["vocals"])
     win_frames = int(round(EXCERPT_DURATION_SEC * sr))
 
-    # Backward compatibility: if caller passes explicit non-zero analysis_start_sec with default mode, honor manual
-    effective_mode = "manual" if (analysis_mode == "auto_active" and analysis_start_sec > 0.0) else analysis_mode
+    # Only fall back to manual when analysis_mode is omitted (None) and caller gave analysis_start_sec > 0.
+    # Explicit `analysis_mode="auto_active"` is NEVER silently overridden to manual!
+    if analysis_mode is None:
+        effective_mode = "manual" if analysis_start_sec > 0.0 else "auto_active"
+    else:
+        effective_mode = analysis_mode
+
     window_starts = select_analysis_windows(
         stems_full,
         sr,
         analysis_mode=effective_mode,
         analysis_start_sec=analysis_start_sec,
+        analysis_end_sec=analysis_end_sec,
+        analysis_intervals_sec=analysis_intervals_sec,
     )
 
     # Slice render preview window around the first active analysis segment when max_render_duration_sec is capped
@@ -459,34 +524,55 @@ def predict_and_render_mix(
         model, payload = load_trained_model(checkpoint_path, device=device)
         model_used = str(payload.get("model_name", "m3"))
 
+    # Precompute IndoBERT text branch once when evaluating > 1 window on EncoderProbeModel
+    cached_raw_r: torch.Tensor | None = None
+    if (
+        isinstance(model, EncoderProbeModel)
+        and model.mode != "audio_only"
+        and model.text_branch is not None
+        and len(window_starts) > 1
+    ):
+        cached_raw_r = model.text_branch([prompt], torch.device(device))
+
     window_results = []
     for start_frame in window_starts:
         win_slice = {name: stems_full[name][start_frame : start_frame + win_frames] for name in STEM_NAMES}
-        window_results.append(_infer_single_window(win_slice, sr, prompt, model, device))
+        window_results.append(
+            _infer_single_window(win_slice, sr, prompt, model, device, cached_raw_r=cached_raw_r)
+        )
 
-    # Aggregate predictions across selected windows
+    # Aggregate predictions across selected windows (per-stem active-window mean)
     masks = np.stack([w["mask"] for w in window_results], axis=0)  # (W, 4)
     mask_np = np.any(masks, axis=0)
-    loudness_dsp = np.mean([w["loudness_dsp"] for w in window_results], axis=0).astype(np.float32)
 
+    loudness_dsp = np.zeros(4, dtype=np.float32)
     gains_vec = np.zeros(4, dtype=np.float32)
     pans_vec = np.zeros(4, dtype=np.float32)
+    has_l_pred = all(w["loudness_pred"] is not None for w in window_results)
+    has_r_pred = all(w["balance_pred"] is not None for w in window_results)
+    l_pred_vec = np.zeros(4, dtype=np.float32)
+    r_pred_vec = np.zeros(4, dtype=np.float32)
+
     for stem_idx in range(4):
         active_ws = [w for w in window_results if w["mask"][stem_idx]]
         if active_ws:
+            loudness_dsp[stem_idx] = float(np.mean([w["loudness_dsp"][stem_idx] for w in active_ws]))
             gains_vec[stem_idx] = float(np.mean([w["gains"][stem_idx] for w in active_ws]))
             pans_vec[stem_idx] = float(np.mean([w["pans"][stem_idx] for w in active_ws]))
+            if has_l_pred:
+                l_pred_vec[stem_idx] = float(np.mean([w["loudness_pred"][stem_idx] for w in active_ws]))
+            if has_r_pred:
+                r_pred_vec[stem_idx] = float(np.mean([w["balance_pred"][stem_idx] for w in active_ws]))
+        else:
+            loudness_dsp[stem_idx] = float(np.mean([w["loudness_dsp"][stem_idx] for w in window_results]))
+
     gains_vec = np.clip(gains_vec, GAIN_MIN_DB, GAIN_MAX_DB)
-
-    loudness_pred_dict = None
-    if all(w["loudness_pred"] is not None for w in window_results):
-        l_p = np.mean([w["loudness_pred"] for w in window_results], axis=0)
-        loudness_pred_dict = {name: round(float(l_p[i]), 2) for i, name in enumerate(STEM_NAMES)}
-
-    balance_pred_dict = None
-    if all(w["balance_pred"] is not None for w in window_results):
-        r_p = np.mean([w["balance_pred"] for w in window_results], axis=0)
-        balance_pred_dict = {name: round(float(r_p[i]), 2) for i, name in enumerate(STEM_NAMES)}
+    loudness_pred_dict = (
+        {name: round(float(l_pred_vec[i]), 2) for i, name in enumerate(STEM_NAMES)} if has_l_pred else None
+    )
+    balance_pred_dict = (
+        {name: round(float(r_pred_vec[i]), 2) for i, name in enumerate(STEM_NAMES)} if has_r_pred else None
+    )
 
     render_result = render_gain_staged_mix(
         stems_stereo=stems_stereo,
