@@ -331,11 +331,28 @@ class TestEQStage1(unittest.TestCase):
                     band_profile_true=band_true,
                     tau_target=tau,
                     active_mask=mask,
+                    neutral_tau_weight=1.5,
                 )
                 self.assertTrue(bool(torch.isfinite(losses["loss"])))
                 losses["loss"].backward()
                 grad_norm = sum(float(p.grad.abs().sum().item()) for p in model.parameters() if p.grad is not None)
                 self.assertGreater(grad_norm, 0.0)
+
+        # Regression test: unbounded linear band_profile_head must represent extreme bass profiles (> 24 dB)
+        bass_model = EQProbeModel(
+            encoder_name="spectral_cnn",
+            config={"d_model": 32},
+            load_pretrained_weights=False,
+            text_branch_override=_DummyEQTextBranch(),
+        ).eval()
+        with torch.no_grad():
+            final_lin = bass_model.band_profile_head[-1]
+            assert isinstance(final_lin, nn.Linear)
+            final_lin.weight.zero_()
+            final_lin.bias.copy_(torch.tensor([34.0, -2.0, -32.0]))
+            out_bass = bass_model(torch.randn(1, 4, 16000) * 0.05, ["bass bulat"])
+        self.assertGreater(float(out_bass["band_profile_pred"][0, 2, 0].item()), 30.0)
+        self.assertLess(float(out_bass["band_profile_pred"][0, 2, 2].item()), -30.0)
 
     def test_eq_v2_training_smoke_and_checkpoint_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

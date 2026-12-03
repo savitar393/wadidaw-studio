@@ -72,6 +72,7 @@ DEFAULT_EQ_PROBE_CONFIG: dict[str, Any] = {
     "lambda_band": 0.5,
     "lambda_tau": 1.0,
     "lambda_spec": 0.15,
+    "neutral_tau_weight": 1.5,
 }
 
 
@@ -470,8 +471,7 @@ class EQProbeModel(nn.Module):
             tokens = self.encoder(audio_input)
             h = self.enc_proj(tokens) + self.stem_embedding + self.spectral_mlp(spec_feats).unsqueeze(2)
             raw_b = self.band_profile_head(self.stem_norm(h.mean(dim=2)))
-            band_profile_pred = center_eq_bands_torch(24.0 * torch.tanh(center_eq_bands_torch(raw_b) / 24.0))
-            band_profile_pred = band_profile_pred.float() * mask_3d
+            band_profile_pred = center_eq_bands_torch(raw_b).float() * mask_3d
 
         tau_pred = torch.zeros((bsz, 4, N_EQ_BANDS), device=device, dtype=torch.float32)
         if self.mode != "audio_only" and self.text_branch is not None:
@@ -564,19 +564,27 @@ def compute_eq_loss(
     lambda_band: float = 0.5,
     lambda_tau: float = 1.0,
     lambda_spec: float = 0.15,
+    neutral_tau_weight: float = 1.5,
     sample_rate: int = SAMPLE_RATE_MODEL,
 ) -> dict[str, torch.Tensor]:
     """Compute high-SNR EQ v2 multi-term loss with observable band profile and spectral matching."""
     eq_pred = outputs["eq_pred"].float()
     band_pred = outputs["band_profile_pred"].float()
     tau_pred = outputs["tau_pred"].float()
+    tau_true_f = tau_target.float()
 
     m = active_mask.to(device=eq_pred.device, dtype=torch.float32).unsqueeze(-1)  # (B, 4, 1)
     denom_3 = (m.sum() * float(N_EQ_BANDS)).clamp_min(1.0)
 
     loss_eq = (F.smooth_l1_loss(eq_pred, eq_target.float(), beta=0.5, reduction="none") * m).sum() / denom_3
     loss_band = (F.smooth_l1_loss(band_pred, band_profile_true.float(), beta=0.5, reduction="none") * m).sum() / denom_3
-    loss_tau = (F.smooth_l1_loss(tau_pred, tau_target.float(), beta=0.5, reduction="none") * m).sum() / denom_3
+
+    # Apply mild upweighting on neutral gain-only samples (`tau_target == 0`) to suppress tonal leakage
+    is_neutral = (tau_true_f.abs().amax(dim=(1, 2)) < 1e-4).view(-1, 1, 1)
+    tau_w = torch.where(is_neutral, torch.full_like(m, float(neutral_tau_weight)), torch.ones_like(m))
+    tau_mask_w = m * tau_w
+    tau_denom = (tau_mask_w.sum() * float(N_EQ_BANDS)).clamp_min(1.0)
+    loss_tau = (F.smooth_l1_loss(tau_pred, tau_true_f, beta=0.5, reduction="none") * tau_mask_w).sum() / tau_denom
 
     if float(lambda_spec) > 0.0:
         n_samples = int(waveform.shape[-1])

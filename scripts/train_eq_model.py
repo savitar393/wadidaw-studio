@@ -549,6 +549,7 @@ def train_eq_model(
     lambda_band: float = 0.5,
     lambda_tau: float = 1.0,
     lambda_spec: float = 0.15,
+    neutral_tau_weight: float = 1.5,
     warmup_ratio: float = 0.1,
     grad_clip: float = 1.0,
     aug_prompt_prob: float = 0.35,
@@ -680,6 +681,7 @@ def train_eq_model(
         "lambda_band": float(lambda_band),
         "lambda_tau": float(lambda_tau),
         "lambda_spec": float(lambda_spec),
+        "neutral_tau_weight": float(neutral_tau_weight),
         "epochs": int(epochs),
         "patience": int(patience),
         "warmup_ratio": float(warmup_ratio),
@@ -795,6 +797,7 @@ def train_eq_model(
                     lambda_band=lambda_band,
                     lambda_tau=lambda_tau,
                     lambda_spec=lambda_spec,
+                    neutral_tau_weight=neutral_tau_weight,
                 )
                 loss = losses["loss"]
 
@@ -1095,6 +1098,7 @@ def main() -> None:
     parser.add_argument("--lambda-band", type=float, default=0.5)
     parser.add_argument("--lambda-tau", type=float, default=1.0)
     parser.add_argument("--lambda-spec", type=float, default=0.15)
+    parser.add_argument("--neutral-tau-weight", type=float, default=1.5)
     parser.add_argument("--warmup-ratio", type=float, default=0.1)
     parser.add_argument("--aug-prompt-prob", type=float, default=0.35)
     parser.add_argument("--no-dynamic-e0", action="store_true")
@@ -1141,6 +1145,7 @@ def main() -> None:
                 lambda_band=args.lambda_band,
                 lambda_tau=args.lambda_tau,
                 lambda_spec=args.lambda_spec,
+                neutral_tau_weight=args.neutral_tau_weight,
                 warmup_ratio=args.warmup_ratio,
                 aug_prompt_prob=args.aug_prompt_prob,
                 dynamic_e0=not args.no_dynamic_e0,
