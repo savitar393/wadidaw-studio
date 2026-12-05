@@ -1,23 +1,23 @@
-numpy>=1.26,<2.0
+# Core audio, numerical, and deep learning runtime
+numpy>=1.26
 scipy>=1.13.0
 soundfile>=0.12.1
 torch>=2.2.0
-matplotlib>=3.8.0
-streamlit>=1.35.0
-pyyaml>=6.0.1
-# Multilingual MiniLM text encoder for M2 (frozen by default).
-sentence-transformers>=3.0.0
-
-# YAMNet audio encoder for M2 (frozen, TF Hub). Only needed to build the cache.
-tensorflow>=2.15.0
-tensorflow-hub>=0.16.0
-
-# Optional loudness packages:
-# pyloudnorm>=0.1.1
-
-# M4-OpenL3: pretrained music/audio encoder.
-# On Linux, install libsndfile first: sudo apt install libsndfile1
-openl3>=0.4.2
-
-# IndoBERT text encoder for M4 (frozen by default).
+demucs==4.0.1
 transformers>=4.40.0
+matplotlib>=3.8.0
+pandas>=2.2.0
+pyyaml>=6.0.1
+
+# FastAPI backend runtime & testing
+fastapi>=0.118.0
+uvicorn>=0.32.0
+python-multipart>=0.0.12
+httpx>=0.27.0
+
+# Optional legacy experiment packages (only needed if running old M2/M4-OpenL3 scripts):
+# sentence-transformers>=3.0.0
+# tensorflow>=2.15.0
+# tensorflow-hub>=0.16.0
+# openl3>=0.4.2
+# pyloudnorm>=0.1.1

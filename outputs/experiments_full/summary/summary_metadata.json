@@ -1,0 +1,11 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "winner_encoder": "ast",
+  "missing_files": [],
+  "counts": {
+    "table1_rows": 9,
+    "table2_rows": 58,
+    "table3_rows": 11,
+    "table4_rows": 6
+  }
+}

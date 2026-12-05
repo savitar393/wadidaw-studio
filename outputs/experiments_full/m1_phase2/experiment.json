@@ -1,0 +1,10 @@
+{
+  "run": "m1_phase2",
+  "protocol": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "manifest_sha256": {
+    "train_manifest": "19241a5d742a98a1ad3a07c4b58b808478542288893bca00eb2e684dcf6e39f9",
+    "val_manifest": "795943a4dfb47c36335d2502d3f403b9d83f5495f50cb2f6146a6af91e46429c",
+    "test_synthetic_manifest": "1d746a8920247b36b7f856e54e4c6e079bc0e39c14a33cb619df9eb747b0f272",
+    "test_human_manifest": "9a297e99bc691fcb4f4050c418741c9cdee85b2637457f0469f883ede532c703"
+  }
+}

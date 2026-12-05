@@ -1,0 +1,47 @@
+{
+  "protocol_version": "v3_ofat4stage_ep5_strict_prompts_v2_83becaacb0f7ee2c",
+  "encoder": "cnn_scratch",
+  "mode": "audio_only",
+  "member": 1,
+  "seed": 42,
+  "baseline_params": {
+    "lr_scratch": 0.001,
+    "wd_audio": 0.0001
+  },
+  "val_mae_db": 2.2097,
+  "validation": {
+    "sample_count": 800,
+    "mae_db": 2.2097,
+    "rmse_db": 2.6055,
+    "bias_db": -0.0022,
+    "max_error_db": 6.1979,
+    "r2": 0.7195,
+    "pearson_r": 0.8483,
+    "spearman_rho": 0.8215,
+    "success_rate_1db": 6.0,
+    "mae_per_stem_db": {
+      "vocals": 2.1786,
+      "drums": 2.1814,
+      "bass": 1.8536,
+      "other": 2.6251
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4825,
+      "drums": 2.6151,
+      "bass": 2.3251,
+      "other": 2.9576
+    },
+    "band_mae_db": 1.4087,
+    "band_mse_norm": 0.020107,
+    "worst_band_error_db": 2.3643,
+    "log_spectral_distance_db": 1.6845,
+    "success_rate_band_001": 27.62,
+    "balance_mae_db": 2.2139,
+    "intent_direction_acc": 39.38,
+    "instruction_adherence": 5.38
+  },
+  "best_epoch": 3,
+  "train_sec": 309.1,
+  "cache_hit": true,
+  "cache_key_hash": "b44db9f90c3b6e64"
+}

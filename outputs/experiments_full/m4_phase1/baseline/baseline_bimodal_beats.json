@@ -1,0 +1,49 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "encoder": "beats",
+  "mode": "bimodal",
+  "member": 4,
+  "seed": 42,
+  "baseline_params": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001,
+    "lr_text": 0.0001,
+    "text_hidden": 128
+  },
+  "val_mae_db": 2.1227,
+  "validation": {
+    "sample_count": 1600,
+    "mae_db": 2.1227,
+    "rmse_db": 2.8842,
+    "bias_db": -0.0207,
+    "max_error_db": 9.641,
+    "r2": 0.6563,
+    "pearson_r": 0.8257,
+    "spearman_rho": 0.7947,
+    "success_rate_1db": 25.5,
+    "mae_per_stem_db": {
+      "vocals": 1.9174,
+      "drums": 2.189,
+      "bass": 2.1499,
+      "other": 2.2343
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.5748,
+      "drums": 2.9404,
+      "bass": 2.7478,
+      "other": 3.2323
+    },
+    "band_mae_db": 1.2093,
+    "band_mse_norm": 0.020436,
+    "worst_band_error_db": 2.2211,
+    "log_spectral_distance_db": 1.501,
+    "success_rate_band_001": 51.0,
+    "balance_mae_db": 2.1263,
+    "intent_direction_acc": 56.95,
+    "instruction_adherence": 23.56
+  },
+  "best_epoch": 3,
+  "train_sec": 4221.6,
+  "cache_hit": false,
+  "cache_key_hash": null
+}

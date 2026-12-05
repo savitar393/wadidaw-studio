@@ -1,0 +1,183 @@
+{
+  "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+  "encoder": "cnn_scratch",
+  "mode": "audio_only",
+  "seed": 2026,
+  "member": 1,
+  "env": {
+    "env": "colab",
+    "torch": "2.14.1+cu130",
+    "device": "cuda",
+    "gpu": "NVIDIA L4",
+    "vram_gb": 23.7
+  },
+  "trainable_params": 103937,
+  "train_sec": 116.9,
+  "epochs_run": 4,
+  "best_epoch": 1,
+  "validation": {
+    "sample_count": 1600,
+    "mae_db": 2.1977,
+    "rmse_db": 2.5964,
+    "bias_db": -0.0006,
+    "max_error_db": 6.3224,
+    "r2": 0.7215,
+    "pearson_r": 0.8494,
+    "spearman_rho": 0.8216,
+    "success_rate_1db": 8.38,
+    "mae_per_stem_db": {
+      "vocals": 2.1271,
+      "drums": 2.1896,
+      "bass": 1.8717,
+      "other": 2.6025
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4706,
+      "drums": 2.6205,
+      "bass": 2.2975,
+      "other": 2.9521
+    },
+    "band_mae_db": 1.3602,
+    "band_mse_norm": 0.018705,
+    "worst_band_error_db": 2.3012,
+    "log_spectral_distance_db": 1.6338,
+    "success_rate_band_001": 29.5,
+    "balance_mae_db": 2.2015,
+    "intent_direction_acc": 37.88,
+    "instruction_adherence": 5.88
+  },
+  "test_human": {
+    "sample_count": 200,
+    "mae_db": 2.1404,
+    "rmse_db": 2.5396,
+    "bias_db": 0.0061,
+    "max_error_db": 5.5599,
+    "r2": 0.6841,
+    "pearson_r": 0.8271,
+    "spearman_rho": 0.8058,
+    "success_rate_1db": 9.5,
+    "mae_per_stem_db": {
+      "vocals": 2.1333,
+      "drums": 2.08,
+      "bass": 1.8719,
+      "other": 2.4762
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4902,
+      "drums": 2.5198,
+      "bass": 2.2852,
+      "other": 2.833
+    },
+    "band_mae_db": 1.3039,
+    "band_mse_norm": 0.017733,
+    "worst_band_error_db": 2.1939,
+    "log_spectral_distance_db": 1.5613,
+    "success_rate_band_001": 36.0,
+    "balance_mae_db": 2.1497,
+    "intent_direction_acc": 36.62,
+    "instruction_adherence": 5.5
+  },
+  "test_synthetic": {
+    "sample_count": 4000,
+    "mae_db": 2.2285,
+    "rmse_db": 2.631,
+    "bias_db": -0.0004,
+    "max_error_db": 6.2695,
+    "r2": 0.6882,
+    "pearson_r": 0.8296,
+    "spearman_rho": 0.8041,
+    "success_rate_1db": 8.82,
+    "mae_per_stem_db": {
+      "vocals": 2.1393,
+      "drums": 2.2061,
+      "bass": 1.8872,
+      "other": 2.6813
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.4779,
+      "drums": 2.6362,
+      "bass": 2.3352,
+      "other": 3.0242
+    },
+    "band_mae_db": 1.4057,
+    "band_mse_norm": 0.019898,
+    "worst_band_error_db": 2.3429,
+    "log_spectral_distance_db": 1.6766,
+    "success_rate_band_001": 30.08,
+    "balance_mae_db": 2.2325,
+    "intent_direction_acc": 35.83,
+    "instruction_adherence": 6.7
+  },
+  "checkpoint": null,
+  "history": [
+    {
+      "epoch": 1,
+      "epoch_sec": 27.1,
+      "val_mae_db": 2.1977,
+      "val_rmse_db": 2.5964,
+      "val_band_mae_db": 1.3602,
+      "val_balance_mae_db": 2.2015,
+      "val_success_1db": 8.38,
+      "val_adherence": 5.88
+    },
+    {
+      "epoch": 2,
+      "epoch_sec": 26.5,
+      "val_mae_db": 2.2492,
+      "val_rmse_db": 2.6527,
+      "val_band_mae_db": 1.4619,
+      "val_balance_mae_db": 2.2527,
+      "val_success_1db": 5.38,
+      "val_adherence": 3.75
+    },
+    {
+      "epoch": 3,
+      "epoch_sec": 26.7,
+      "val_mae_db": 2.1993,
+      "val_rmse_db": 2.5934,
+      "val_band_mae_db": 1.3698,
+      "val_balance_mae_db": 2.2035,
+      "val_success_1db": 8.12,
+      "val_adherence": 4.75
+    },
+    {
+      "epoch": 4,
+      "epoch_sec": 27.1,
+      "val_mae_db": 2.2049,
+      "val_rmse_db": 2.5974,
+      "val_band_mae_db": 1.3893,
+      "val_balance_mae_db": 2.2092,
+      "val_success_1db": 6.5,
+      "val_adherence": 5.25
+    }
+  ],
+  "cache_key_payload": {
+    "protocol_version": "experiments_full_ofat_ep5_3d7e718839d417d8",
+    "encoder": "cnn_scratch",
+    "mode": "audio_only",
+    "seed": 2026,
+    "max_epochs": 5,
+    "patience": 3,
+    "all_hyperparams": {
+      "lr_audio": 0.001,
+      "wd_audio": 0.0001,
+      "dropout_audio": 0.1,
+      "lr_text": null,
+      "wd_text": null,
+      "dropout_text": null,
+      "text_hidden": null,
+      "text_model": null,
+      "d_model": 128,
+      "lr_head": 0.001,
+      "wd_head": 0.0001,
+      "eta_min": 1e-06,
+      "grad_clip": 1.0,
+      "effective_batch": 16,
+      "aux_lambda": [
+        0.1,
+        0.0
+      ]
+    }
+  },
+  "cache_key_hash": "dd87bc6eb655eeef"
+}

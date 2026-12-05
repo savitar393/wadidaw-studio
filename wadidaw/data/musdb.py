@@ -346,11 +346,15 @@ def render_gain_staged_mix(
     gains_db: Sequence[float] | np.ndarray,
     active_mask: Sequence[bool] | np.ndarray | None = None,
     pans: Sequence[float] | np.ndarray | None = None,
+    eq_db: Sequence[Sequence[float]] | np.ndarray | None = None,
+    sample_rate: int = SAMPLE_RATE_RAW,
+    widths: Sequence[float] | np.ndarray | None = None,
 ) -> dict[str, object]:
     """Render a stereo mix at original 44.1 kHz resolution and compute audio safety metrics.
 
-    Applies ``active_mask`` if provided (forcing silent stems to 0.0 dB gain/pan),
-    optionally applies static per-stem pan positions, sums the scaled stereo stems via
+    Applies ``active_mask`` if provided (forcing silent stems to 0.0 dB gain/pan/EQ),
+    optionally applies per-stem 3-band RBJ EQ (`eq_db` shaped `(4, 3)`), optionally
+    applies static per-stem pan positions, sums the scaled stereo stems via
     ``wadidaw.stereo_mixer.render_stereo``, and reports ``peak_linear``, ``peak_dbfs``,
     and ``clipping_rate``.
     """
@@ -374,13 +378,45 @@ def render_gain_staged_mix(
     if effective_pans.shape != (4,):
         raise ValueError(f"Expected 4 pan values in [-1, 1], got {effective_pans.shape}.")
 
+    effective_eq: np.ndarray | None = None
+    if eq_db is not None:
+        effective_eq = np.asarray(eq_db, dtype=np.float32).copy()
+        if effective_eq.shape != (4, 3):
+            raise ValueError(f"Expected (4, 3) 3-band EQ values in dB, got {effective_eq.shape}.")
+
     if active_mask is not None:
         mask = np.asarray(active_mask, dtype=bool)
         effective_gains[~mask] = 0.0
         effective_pans[~mask] = 0.0
+        if effective_eq is not None:
+            effective_eq[~mask] = 0.0
 
     effective_gains = np.clip(effective_gains, -18.0, 12.0)
     effective_pans = np.clip(effective_pans, -1.0, 1.0)
+
+    if effective_eq is not None:
+        from wadidaw.dsp_eq import EQ_MAX_DB, EQ_MIN_DB, apply_3band_eq_sos
+
+        effective_eq = np.clip(effective_eq, EQ_MIN_DB, EQ_MAX_DB)
+        stem_arrays = [
+            apply_3band_eq_sos(stem_arrays[i], effective_eq[i], sample_rate=sample_rate)
+            for i in range(4)
+        ]
+
+    from wadidaw.dsp_pan import apply_mid_side_width_np
+
+    effective_widths = np.ones(4, dtype=np.float32)
+    if widths is not None:
+        requested = np.asarray(widths, dtype=np.float32)
+        if requested.shape != (4,) or not np.isfinite(requested).all():
+            raise ValueError("Expected four finite stereo widths.")
+        effective_widths = np.clip(requested, 0.0, 2.0)
+        if active_mask is not None:
+            effective_widths[~mask] = 1.0
+        stem_arrays = [
+            apply_mid_side_width_np(stem, float(width)) if width != 1 else stem
+            for stem, width in zip(stem_arrays, effective_widths)
+        ]
 
     tensors = [torch.from_numpy(s) for s in stem_arrays]
     gains_tensor = torch.from_numpy(effective_gains)
@@ -395,8 +431,9 @@ def render_gain_staged_mix(
     peak_dbfs = float(20.0 * np.log10(max(peak_linear, 1e-12)))
     clipping_rate = float(np.mean(abs_mix > 1.0)) if abs_mix.size > 0 else 0.0
 
-    return {
+    result: dict[str, object] = {
         "mix": mix,
+        "effective_widths": dict(zip(STEM_NAMES, map(float, effective_widths))),
         "effective_gains_db": {name: round(float(effective_gains[i]), 4) for i, name in enumerate(STEM_NAMES)},
         "effective_pans": {name: round(float(effective_pans[i]), 4) for i, name in enumerate(STEM_NAMES)},
         "metrics": {
@@ -405,3 +442,13 @@ def render_gain_staged_mix(
             "clipping_rate": round(clipping_rate, 6),
         },
     }
+    if effective_eq is not None:
+        result["effective_eq_db"] = {
+            name: {
+                "low": round(float(effective_eq[i, 0]), 4),
+                "mid": round(float(effective_eq[i, 1]), 4),
+                "high": round(float(effective_eq[i, 2]), 4),
+            }
+            for i, name in enumerate(STEM_NAMES)
+        }
+    return result

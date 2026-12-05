@@ -1,0 +1,47 @@
+{
+  "protocol_version": "v3_ofat4stage_ep5_strict",
+  "encoder": "beats",
+  "mode": "audio_only",
+  "member": 4,
+  "seed": 42,
+  "baseline_params": {
+    "lr_audio": 0.0001,
+    "wd_audio": 0.0001
+  },
+  "val_mae_db": 2.223,
+  "validation": {
+    "sample_count": 800,
+    "mae_db": 2.223,
+    "rmse_db": 2.6171,
+    "bias_db": -0.002,
+    "max_error_db": 6.0587,
+    "r2": 0.717,
+    "pearson_r": 0.8469,
+    "spearman_rho": 0.8209,
+    "success_rate_1db": 6.38,
+    "mae_per_stem_db": {
+      "vocals": 2.2114,
+      "drums": 2.1955,
+      "bass": 1.8511,
+      "other": 2.6341
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.5237,
+      "drums": 2.6289,
+      "bass": 2.3072,
+      "other": 2.9653
+    },
+    "band_mae_db": 1.4082,
+    "band_mse_norm": 0.020106,
+    "worst_band_error_db": 2.3658,
+    "log_spectral_distance_db": 1.6854,
+    "success_rate_band_001": 27.88,
+    "balance_mae_db": 2.2273,
+    "intent_direction_acc": 36.53,
+    "instruction_adherence": 5.62
+  },
+  "best_epoch": 3,
+  "train_sec": 1971.8,
+  "cache_hit": false,
+  "cache_key_hash": null
+}

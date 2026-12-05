@@ -1,0 +1,4 @@
+mode,encoder,val_mae_db,val_rmse_db,val_band_mae_db,val_balance_mae_db,val_adherence_pct,best_epoch,train_sec,baseline_params
+audio_only,cnn_scratch,2.1966,2.5908,1.3831,2.201,5.38,5,136.8,"{""lr_scratch"": 0.001, ""wd_audio"": 0.0001}"
+bimodal,cnn_scratch,2.1865,2.5885,1.3699,2.1909,4.62,5,588.2,"{""lr_scratch"": 0.001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+text_only,none,3.854,4.8098,2.1453,3.8568,1.5,1,226.8,"{""lr_text"": 0.0001, ""text_hidden"": 128}"

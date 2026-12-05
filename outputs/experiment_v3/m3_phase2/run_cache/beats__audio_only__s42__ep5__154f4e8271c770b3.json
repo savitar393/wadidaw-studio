@@ -1,0 +1,133 @@
+{
+  "protocol_version": "v3_ofat4stage_ep5_strict",
+  "encoder": "beats",
+  "mode": "audio_only",
+  "seed": 42,
+  "member": 4,
+  "env": {
+    "env": "colab",
+    "torch": "2.14.1+cu130",
+    "device": "cuda",
+    "gpu": "NVIDIA L4",
+    "vram_gb": 23.7
+  },
+  "trainable_params": 90445169,
+  "train_sec": 1966.7,
+  "epochs_run": 5,
+  "best_epoch": 3,
+  "validation": {
+    "sample_count": 800,
+    "mae_db": 2.2388,
+    "rmse_db": 2.6388,
+    "bias_db": -0.005,
+    "max_error_db": 6.5275,
+    "r2": 0.7123,
+    "pearson_r": 0.8443,
+    "spearman_rho": 0.8177,
+    "success_rate_1db": 7.5,
+    "mae_per_stem_db": {
+      "vocals": 2.1827,
+      "drums": 2.225,
+      "bass": 1.9005,
+      "other": 2.6471
+    },
+    "rmse_per_stem_db": {
+      "vocals": 2.546,
+      "drums": 2.6589,
+      "bass": 2.3176,
+      "other": 2.9882
+    },
+    "band_mae_db": 1.3754,
+    "band_mse_norm": 0.019278,
+    "worst_band_error_db": 2.3359,
+    "log_spectral_distance_db": 1.6556,
+    "success_rate_band_001": 30.25,
+    "balance_mae_db": 2.2433,
+    "intent_direction_acc": 34.62,
+    "instruction_adherence": 5.12
+  },
+  "test_human": null,
+  "test_synthetic": null,
+  "checkpoint": null,
+  "history": [
+    {
+      "epoch": 1,
+      "epoch_sec": 393.4,
+      "val_mae_db": 2.2799,
+      "val_rmse_db": 2.7074,
+      "val_band_mae_db": 1.3584,
+      "val_balance_mae_db": 2.2842,
+      "val_success_1db": 7.25,
+      "val_adherence": 5.25
+    },
+    {
+      "epoch": 2,
+      "epoch_sec": 393.3,
+      "val_mae_db": 2.2447,
+      "val_rmse_db": 2.6553,
+      "val_band_mae_db": 1.3366,
+      "val_balance_mae_db": 2.2489,
+      "val_success_1db": 9.62,
+      "val_adherence": 7.12
+    },
+    {
+      "epoch": 3,
+      "epoch_sec": 392.7,
+      "val_mae_db": 2.2388,
+      "val_rmse_db": 2.6388,
+      "val_band_mae_db": 1.3754,
+      "val_balance_mae_db": 2.2433,
+      "val_success_1db": 7.5,
+      "val_adherence": 5.12
+    },
+    {
+      "epoch": 4,
+      "epoch_sec": 394.3,
+      "val_mae_db": 2.2607,
+      "val_rmse_db": 2.6889,
+      "val_band_mae_db": 1.4406,
+      "val_balance_mae_db": 2.2655,
+      "val_success_1db": 5.5,
+      "val_adherence": 3.62
+    },
+    {
+      "epoch": 5,
+      "epoch_sec": 393.0,
+      "val_mae_db": 2.2797,
+      "val_rmse_db": 2.7232,
+      "val_band_mae_db": 1.3887,
+      "val_balance_mae_db": 2.2834,
+      "val_success_1db": 6.12,
+      "val_adherence": 4.0
+    }
+  ],
+  "cache_key_payload": {
+    "protocol_version": "v3_ofat4stage_ep5_strict",
+    "encoder": "beats",
+    "mode": "audio_only",
+    "seed": 42,
+    "max_epochs": 5,
+    "patience": 3,
+    "all_hyperparams": {
+      "lr_audio": 5e-05,
+      "wd_audio": 0.0001,
+      "dropout_audio": 0.1,
+      "lr_text": null,
+      "wd_text": null,
+      "dropout_text": null,
+      "text_hidden": null,
+      "text_model": null,
+      "d_model": 128,
+      "lr_head": 0.001,
+      "wd_head": 0.0001,
+      "eta_min": 1e-06,
+      "grad_clip": 1.0,
+      "effective_batch": 16,
+      "aux_lambda": [
+        0.1,
+        0.0
+      ]
+    }
+  },
+  "cache_key_hash": "154f4e8271c770b3"
+}

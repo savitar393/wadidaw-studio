@@ -5,6 +5,18 @@ import math
 import torch
 
 
+def pan_stereo_channels(source_left, source_right, pan):
+    """W3C stereo routing for broadcast-compatible channel and pan tensors."""
+    angle = pan * (math.pi / 2)
+    sine, cosine = torch.sin(angle), torch.cos(angle)
+    # For pan <= 0, cos((pan+1)*pi/2) = -sin(pan*pi/2).
+    # This equivalent form gives sin(0)=0 and cos(0)=1 exactly,
+    # avoiding cross-channel leakage from floating-point cos(pi/2).
+    left = torch.where(pan <= 0, source_left - source_right * sine, source_left * cosine)
+    right = torch.where(pan <= 0, source_right * cosine, source_right + source_left * sine)
+    return left, right
+
+
 def render_stereo(
     stems: list[torch.Tensor] | tuple[torch.Tensor, ...],
     gains_db: torch.Tensor,
@@ -83,14 +95,7 @@ def render_stereo(
             left = stem[:, 0] * torch.cos(angle)
             right = stem[:, 0] * torch.sin(angle)
         else:
-            angle = pan * (math.pi / 2)
-            sine, cosine = torch.sin(angle), torch.cos(angle)
-            source_left, source_right = stem[:, 0], stem[:, 1]
-            # For pan <= 0, cos((pan+1)*pi/2) = -sin(pan*pi/2).
-            # This equivalent form gives sin(0)=0 and cos(0)=1 exactly,
-            # avoiding cross-channel leakage from floating-point cos(pi/2).
-            left = torch.where(pan <= 0, source_left - source_right * sine, source_left * cosine)
-            right = torch.where(pan <= 0, source_right * cosine, source_right + source_left * sine)
+            left, right = pan_stereo_channels(stem[:, 0], stem[:, 1], pan)
         mix = mix + torch.stack((left, right), dim=1) * amplitudes[index]
 
     if not torch.isfinite(mix).all():

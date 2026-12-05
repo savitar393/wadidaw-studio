@@ -1,0 +1,6 @@
+stage,encoder,mode,ofat_step,knob,value,val_mae_db,val_rmse_db,val_band_mae_db,val_balance_mae_db,best_epoch,train_sec,cache_hit,params_json
+stage3_bimodal_audio,beats,bimodal,1,lr_audio,5e-05,2.2158,2.6164,1.3787,2.2202,3,2107.5,True,"{""lr_audio"": 5e-05, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,beats,bimodal,1,lr_audio,0.0001,2.2131,2.6125,1.3892,2.2177,3,2115.3,True,"{""lr_audio"": 0.0001, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,beats,bimodal,1,lr_audio,0.0002,2.2061,2.6063,1.3903,2.2095,5,2106.9,True,"{""lr_audio"": 0.0002, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,beats,bimodal,2,wd_audio,0.0001,2.2061,2.6063,1.3903,2.2095,5,2106.9,True,"{""lr_audio"": 0.0002, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.0001}"
+stage3_bimodal_audio,beats,bimodal,2,wd_audio,0.001,2.245,2.628,1.3647,2.2488,3,2107.6,True,"{""lr_audio"": 0.0002, ""lr_text"": 0.0001, ""text_hidden"": 128, ""wd_audio"": 0.001}"

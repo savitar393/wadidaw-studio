@@ -1,0 +1,9 @@
+split,stem,n_active,mae_db,rmse_db,success_rate_1db
+test_human,vocals,200,0.3568,0.5731,91.0
+test_human,drums,200,0.2556,0.3973,98.0
+test_human,bass,200,0.2228,0.3262,99.5
+test_human,other,200,0.3643,0.669,91.0
+test_synthetic,vocals,4000,0.3762,0.7247,88.58
+test_synthetic,drums,4000,0.5328,1.3459,86.88
+test_synthetic,bass,4000,0.3697,0.7282,90.58
+test_synthetic,other,4000,0.4752,0.9238,87.2

@@ -1,0 +1,39 @@
+{
+  "recommendation": "Tinjau untuk produksi",
+  "best_epoch": 3,
+  "test_tracks": 50,
+  "coverage": {
+    "vocals": 50,
+    "drums": 50,
+    "bass": 50,
+    "other": 50
+  },
+  "threshold_drop_db": 0.2,
+  "scores": {
+    "vocals": {
+      "pretrained": 8.933390823698378,
+      "candidate": 8.937252238371137,
+      "delta_dB": 0.0038614146727589116
+    },
+    "drums": {
+      "pretrained": 10.047451332378568,
+      "candidate": 9.904445746343544,
+      "delta_dB": -0.14300558603502367
+    },
+    "bass": {
+      "pretrained": 9.7669482565029,
+      "candidate": 9.948745984417432,
+      "delta_dB": 0.18179772791453175
+    },
+    "other": {
+      "pretrained": 6.423751417303345,
+      "candidate": 6.476891448412254,
+      "delta_dB": 0.05314003110890919
+    },
+    "Rata-rata": {
+      "pretrained": 8.792885457470797,
+      "candidate": 8.816833854386092,
+      "delta_dB": 0.023948396915294268
+    }
+  }
+}

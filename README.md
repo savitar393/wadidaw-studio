@@ -2,7 +2,43 @@
 
 Sistem pencampuran musik (*gain staging* 4 stem) berbasis instruksi teks Bahasa Indonesia menggunakan pendekatan **Supervised Multimodal Regression** pada dataset **MUSDB18-HQ**.
 
+## Training empat encoder dengan seluruh prompt
+
+Buka [notebook eksperimen](notebooks/1_audio_encoder_experiment_unified.ipynb) di Kaggle atau Colab dengan GPU. Di Kaggle, aktifkan Internet dan tambahkan `deathstrawberry/waveform16k` sebagai Input. Di Colab, gunakan Drive untuk menyimpan hasil antar-sesi.
+
+Notebook menggabungkan seluruh pasangan audio–prompt dalam split asal. Cell 3 membangun manifest di `data/cache/prompts_full/` dan mencetak jumlahnya.
+
+| Split | Prompt unik | Pasangan audio–prompt |
+|---|---:|---:|
+| Train | 668 | 6.400 |
+| Validasi | 251 | 1.600 |
+| Test sintetis | 349 | 4.000 |
+
+Totalnya 1.268 prompt unik. Evaluasi final juga memakai 200 sampel `test_human` terpisah. Kedua kumpulan prompt memakai cuplikan audio yang sama. Pada train, masing-masing menyumbang 3.200 pasangan per epoch.
+
+1. Di **Cell 1**, pilih `MEMBER` sesuai encoder. Gunakan `1` untuk CNN scratch dan tugas tambahan IndoBERT text-only, `2` untuk AST, `3` untuk MERT, atau `4` untuk BEATs.
+2. Pilih `PHASE = "phase1"` dan **Run All** untuk baseline dan tuning audio. Setelah selesai, gunakan member yang sama dan ulangi **Run All** dengan `"phase2"` untuk tuning teks, lalu `"phase3"` untuk training final dan evaluasi dengan seed 42, 123, dan 2026. Keempat member dapat bekerja paralel.
+3. Hasil setiap sesi ada di `outputs/experiments_full/m<MEMBER>_<PHASE>/`. Contohnya, hasil tuning MERT ada di `m3_phase2/stages/`, metrik final di `m3_phase3/test_ablation/`, dan bobot di `m3_phase3/checkpoints/bimodal_final_mert_seed42.pt`.
+4. Pada checkout lokal yang sama atau Drive bersama, fase berikutnya menemukan hasil sebelumnya secara otomatis. Untuk sesi Kaggle baru, pasang ZIP ringan fase sebelumnya sebagai Input, misalnya `experiments_full_m3_phase1.zip`. Jika melanjutkan Phase 3 di VM baru, pasang ZIP hasil dan ZIP checkpoint dari sesi Phase 3 yang tersimpan. Gunakan `FORCE_RERUN = False` agar run yang sudah selesai dapat dipakai kembali.
+5. Untuk laporan tim, kumpulkan ZIP ringan dari ketiga fase keempat member. Pasang sebagai Input, atau ekstrak ke `outputs/experiments_full/` di checkout lokal. Jalankan `PHASE = "report_only"` sekali. Buka `outputs/experiments_full/summary/reports/table4_final_test_ablation.csv` untuk metrik test lintas encoder.
+
+Di Kaggle, folder repo berada di `/kaggle/working/wadidaw-studio/` dan ZIP unduhan di `/kaggle/working/`. Di Colab, salinan permanen per fase berada di `MyDrive/ml_dabd_nlp/ml/2.Dokumentasi/experiments_full/` jika pengaturan Drive menggunakan nilai bawaan.
+
 ---
+
+## Stage 3A · Panning dan stereo width
+
+Siapkan paket Colab dari root proyek dengan environment Python aktif. Builder membaca empat stem asli MUSDB18-HQ dan timestamp manifest Gain/EQ.
+
+```bash
+python -m scripts.build_stereo_cache --zip-out data/cache/waveform16k_stereo.zip
+python -m scripts.package_pan_colab
+python -m unittest scripts.test_pan_stage3 -v
+```
+
+Salin `waveform16k_stereo.zip` dan `stage3a_source.zip` dari `data/cache/` ke `MyDrive/wadidaw-pan/`. Jalankan [notebook panning](notebooks/4_train_panning.ipynb) di Colab L4. Notebook memeriksa cache dan kemampuan model mempelajari 32 contoh tetap, membandingkan dua encoder pada validation, mengulang encoder terpilih dengan dua seed tambahan, lalu mengekspor checkpoint dan metrik. Hasil training lokal tersimpan di `outputs/pan/<encoder>/seed_<seed>/`.
+
+Bank `test_curated_pan` berisi 1.500 instruksi berbahasa Indonesia untuk 47 lagu dari artis di luar train dan validation. Kedua mode dievaluasi dengan audio dan instruksi yang sama. Pada Auto-Balance, metrik kebocoran netral membandingkan kontrol dari instruksi gain/EQ dengan kontrol dari prompt kosong pada audio yang sama.
 
 ## Ringkasan Arsitektur
 
@@ -25,8 +61,7 @@ Sistem pencampuran musik (*gain staging* 4 stem) berbasis instruksi teks Bahasa 
 
 ```text
 wadidaw-studio/
-├── app/
-│   └── streamlit_app.py             # Entrypoint aplikasi Streamlit
+├── frontend/                        # Aplikasi web React + TypeScript + Vite (Studio UI)
 ├── configs/
 │   ├── m1.yaml                      # Konfigurasi M1 + ablasi
 │   ├── m2.yaml                      # Konfigurasi M2
@@ -38,13 +73,21 @@ wadidaw-studio/
 │   ├── prompts/                     # Bank prompt & manifest sampel multimodal
 │   └── cache/logmel/                # Cache log-mel (4, 64, 800) dalam float16 (.npy)
 ├── docs/
-│   └── how_to_deploy.md             # Panduan deployment lokal Streamlit
+│   └── how_to_deploy.md             # Panduan deployment lokal React + FastAPI
+├── notebooks/
+│   ├── 1_audio_encoder_experiment_unified.ipynb
+│   └── 2_retrain_production_ast.ipynb
 ├── outputs/
-│   ├── checkpoints/                 # Bobot model terbaik (*_best.pt)
+│   ├── experiments_full/            # Hasil eksperimen 4 encoder + summary/
+│   ├── production/                  # Checkpoint & evaluasi retrain produksi (>5 epoch)
+│   ├── checkpoints/                 # Bobot model lama (*_best.pt)
 │   ├── training/                    # Log kurva training (.csv) dan detail evaluasi (.json)
 │   ├── m1_results.csv               # Tabel hasil baseline & ablasi M1
 │   └── main_results.csv             # Tabel hasil perbandingan utama (mean ± std)
 ├── scripts/
+│   ├── aggregate_experiments_full.py# Agregasi lokal outputs/experiments_full/summary/
+│   ├── train_production_ast.py      # Retrain produksi AST + IndoBERT (>5 epoch)
+│   ├── eval_production_model.py     # Error analysis & audit clipping EncoderProbeModel
 │   ├── create_song_splits.py        # Generator split manifest & bank prompt
 │   ├── build_dataset.py             # Ekstraktor cache log-mel & sampel multimodal
 │   ├── build_panns_cache.py         # Cache fitur frozen PANNs CNN14 untuk M2 (opsional)
@@ -56,14 +99,15 @@ wadidaw-studio/
 │   ├── compare_m1.py                # Pembanding/papan peringkat run M1 (pairwise & --runs)
 │   ├── test_data_pipeline.py        # Unit test pipeline data & prompt
 │   ├── test_models_and_training.py  # Unit test model, loss, & training
+│   ├── test_production_stack.py     # Unit test EncoderProbeModel, augmentasi, & FastAPI
 │   └── test_stereo_mixer.py         # Unit test DSP stereo renderer
 ├── wadidaw/
-│   ├── app/                         # Pipeline inferensi & UI Streamlit
-│   ├── data/                        # Modul MUSDB18-HQ, fitur log-mel, prompt, Dataset
-│   ├── models/                      # Implementasi M1, M2, M3, M4, M5
+│   ├── api/                         # Backend REST API FastAPI
+│   ├── app/                         # Pipeline inferensi multimodal & safety limiter
+│   ├── data/                        # Modul MUSDB18-HQ, fitur, prompt, augmentasi
+│   ├── models/                      # EncoderProbeModel (AST+IndoBERT) & model M1–M5
 │   ├── training/                    # Trainer & evaluator (parameter, spektral, teks)
 │   └── stereo_mixer.py              # Differentiable W3C stereo renderer
-├── dokumentasi.md                   # Dokumen perencanaan & spesifikasi proyek
 └── requirements.txt
 ```
 
@@ -211,7 +255,12 @@ python -m scripts.merge_main_results \
 
 > i️ `--yamnet` (atau `--panns`) mengganti manifest ke `*_yamnet_samples.json` / `*_panns_samples.json` dan memilih backend audio yang sesuai. `--m2-backend {yamnet,panns,cnn14}` bisa memaksa backend tertentu; `cnn14` tetap tersedia sebagai fallback tanpa cache (backbone CNN14-style frozen pada log-mel).
 
-### 5. Menjalankan Aplikasi Deployment Lokal (Streamlit)
+### 5. Menjalankan Aplikasi Deployment Lokal (React + FastAPI)
 ```bash
-streamlit run app/streamlit_app.py
+# Terminal 1: Backend FastAPI
+uvicorn wadidaw.api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2: Frontend React + Vite
+cd frontend && npm install && npm run dev
 ```
+Lihat panduan lengkap di [docs/how_to_deploy.md](docs/how_to_deploy.md).

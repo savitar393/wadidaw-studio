@@ -1,0 +1,29 @@
+{
+  "protocol": 1,
+  "train": {
+    "seed": 42,
+    "crops": 8,
+    "val_crops": 8,
+    "learning_rate": 1e-05,
+    "weight_decay": 0.01,
+    "accumulation": 4,
+    "epochs": 20,
+    "patience": 4
+  },
+  "inference": {
+    "shifts": 0,
+    "overlap": 0.25,
+    "split": true
+  },
+  "max_drop_db": 0.2,
+  "dataset": "satriamanggala/musdb18hq/versions/1",
+  "manifest": "f792e07e3a2f3efafe42bf5e43f5b6fe36d89a5eed50ed0d659e1633e980d3d4",
+  "parent": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+  "segment_frames": 343980,
+  "sources": [
+    "drums",
+    "bass",
+    "other",
+    "vocals"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "protocol_version": "v3_ofat4stage_ep5_strict_prompts_v2_83becaacb0f7ee2c",
+  "encoder": "none",
+  "mode": "text_only",
+  "member": 1,
+  "seed": 42,
+  "baseline_params": {
+    "lr_text": 0.0001,
+    "text_hidden": 128
+  },
+  "val_mae_db": 3.8616,
+  "validation": {
+    "sample_count": 800,
+    "mae_db": 3.8616,
+    "rmse_db": 4.8213,
+    "bias_db": 0.0028,
+    "max_error_db": 17.2269,
+    "r2": 0.0396,
+    "pearson_r": 0.2042,
+    "spearman_rho": 0.1981,
+    "success_rate_1db": 2.25,
+    "mae_per_stem_db": {
+      "vocals": 3.6008,
+      "drums": 3.7139,
+      "bass": 3.8085,
+      "other": 4.3231
+    },
+    "rmse_per_stem_db": {
+      "vocals": 4.5056,
+      "drums": 4.6478,
+      "bass": 4.7795,
+      "other": 5.3134
+    },
+    "band_mae_db": 2.1511,
+    "band_mse_norm": 0.053799,
+    "worst_band_error_db": 3.8859,
+    "log_spectral_distance_db": 2.6155,
+    "success_rate_band_001": 19.0,
+    "balance_mae_db": 3.8644,
+    "intent_direction_acc": 41.28,
+    "instruction_adherence": 1.75
+  },
+  "best_epoch": 2,
+  "train_sec": 219.9,
+  "cache_hit": false,
+  "cache_key_hash": null
+}

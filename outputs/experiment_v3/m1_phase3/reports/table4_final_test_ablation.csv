@@ -1,0 +1,2 @@
+variant,encoder,mode,n_seeds,test_human_mae_mean,test_human_mae_std,test_human_rmse_mean,test_human_band_mae,test_human_success_1db,test_human_adherence,test_synth_mae_mean,test_synth_mae_std,test_synth_band_mae,test_synth_adherence,params
+Unimodal Audio (Stage 1 Best),ast,audio_only,3,2.1097,0.0049,2.5016,1.2943,8.6667,4.3333,2.2247,0.0065,1.418,5.25,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}"

@@ -1,0 +1,6 @@
+stage,encoder,mode,ofat_step,knob,value,val_mae_db,val_rmse_db,val_band_mae_db,val_balance_mae_db,best_epoch,train_sec,cache_hit,params_json
+stage1_audio_unimodal,mert,audio_only,1,lr_audio,5e-05,2.2016,2.5959,1.3817,2.2065,5,2988.5,False,"{""lr_audio"": 5e-05, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,mert,audio_only,1,lr_audio,0.0001,2.2075,2.6011,1.3751,2.2118,3,2992.5,True,"{""lr_audio"": 0.0001, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,mert,audio_only,1,lr_audio,0.0002,2.1999,2.5928,1.3884,2.2044,5,2989.2,False,"{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,mert,audio_only,2,wd_audio,0.0001,2.1999,2.5928,1.3884,2.2044,5,2989.2,True,"{""lr_audio"": 0.0002, ""wd_audio"": 0.0001}"
+stage1_audio_unimodal,mert,audio_only,2,wd_audio,0.001,2.2081,2.6012,1.3776,2.2124,3,2988.9,False,"{""lr_audio"": 0.0002, ""wd_audio"": 0.001}"
