@@ -5,11 +5,16 @@ from __future__ import annotations
 import io
 import json
 import math
-from contextlib import asynccontextmanager
+import re
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Any, Optional
+from secrets import compare_digest
+from typing import Any, Iterator, Optional
+from urllib.parse import quote
 
+import soundfile as sf
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,16 +27,21 @@ from wadidaw.api.schemas import (
     AudioSafetyMetrics,
     AuthResponse,
     DemoTrackInfo,
+    GuestFavoriteRequest,
     HealthResponse,
     LoginRequest,
+    MixFavoriteRequest,
     MixHistoryItem,
     MixResponse,
     ModelInfo,
+    PanMode,
     PresetsResponse,
     PromptRecipe,
     RegisterRequest,
     RerenderRequest,
     RerenderResponse,
+    SeparationResponse,
+    StemKey,
     UserPublic,
 )
 from wadidaw.api.service import (
@@ -44,6 +54,7 @@ from wadidaw.api.service import (
     resolve_inference_device,
 )
 from wadidaw.app.inference import predict_and_render_mix
+from wadidaw.app.separation import InvalidSong, SeparationBusy, SeparationPending, SeparationStore, SongSeparator
 from wadidaw.data.musdb import MUSDB_ROOT, ROOT
 from wadidaw.data.prompts import STEM_NAMES
 
@@ -56,6 +67,7 @@ def create_app(
     *,
     registry: ModelRegistry | None = None,
     session_store: MixSessionStore | None = None,
+    separation_store: SeparationStore | None = None,
     database: AppDatabase | None = None,
     auth_secret: bytes | None = None,
     musdb_root: Path = MUSDB_ROOT,
@@ -67,6 +79,7 @@ def create_app(
     db = database or AppDatabase()
     secret = auth_secret or load_or_create_secret()
     device = resolve_inference_device()
+    separations = separation_store or SeparationStore(SongSeparator(ROOT / "outputs/production/split", device))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -78,6 +91,7 @@ def create_app(
         try:
             yield
         finally:
+            separations.close()
             sessions.close()
 
     app = FastAPI(
@@ -166,6 +180,7 @@ def create_app(
             active_model_kind=default.kind,
             available_models_count=len(models),
             musdb_demo_available=len(list_demo_test_songs(musdb_root)) > 0,
+            separation_available=separations.available,
         )
 
     @app.get("/api/models", response_model=list[ModelInfo])
@@ -181,6 +196,28 @@ def create_app(
                 is_default=(idx == 0),
             )
             for idx, m in enumerate(models)
+        ]
+
+    @app.get("/api/eq-models", response_model=list[ModelInfo])
+    def get_eq_models() -> list[ModelInfo]:
+        models = model_registry.list_eq_models()
+        return [
+            ModelInfo(
+                id=m.id,
+                label=m.label,
+                kind=m.kind,  # type: ignore[arg-type]
+                encoder=m.encoder,
+                path=str(m.path) if m.path else None,
+                is_default=(idx == 0),
+            )
+            for idx, m in enumerate(models)
+        ]
+
+    @app.get("/api/pan-models", response_model=list[ModelInfo])
+    def get_pan_models() -> list[ModelInfo]:
+        return [
+            ModelInfo(id=m.id, label=m.label, kind=m.kind, encoder=m.encoder, is_default=(idx == 0))
+            for idx, m in enumerate(model_registry.list_pan_models())
         ]
 
     @app.get("/api/presets", response_model=PresetsResponse)
@@ -237,6 +274,47 @@ def create_app(
 
     # --- Studio Audio Mixing Endpoints ----------------------------------------
 
+    @app.post("/api/separations", response_model=SeparationResponse, status_code=202)
+    def create_separation(song: UploadFile = File(...)) -> dict:
+        if not separations.available:
+            raise HTTPException(status_code=503, detail="Pemisahan stem belum tersedia di server.")
+        try:
+            return separations.start(song.file)
+        except InvalidSong as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except SeparationBusy as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    @app.get("/api/separations/{separation_id}", response_model=SeparationResponse)
+    def get_separation(separation_id: str) -> dict:
+        try:
+            return separations.status(separation_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=410, detail="Sesi pemisahan kedaluwarsa. Pisahkan lagu lagi.") from exc
+
+    def separation_directory(separation_id: str) -> Iterator[Path]:
+        with ExitStack() as resources:
+            try:
+                directory = resources.enter_context(separations.borrow(separation_id))
+            except KeyError as exc:
+                raise HTTPException(status_code=410, detail="Sesi pemisahan kedaluwarsa. Pisahkan lagu lagi.") from exc
+            except SeparationPending as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            yield directory
+
+    borrow_separation = contextmanager(separation_directory)
+
+    @app.get("/api/separations/{separation_id}/stems/{stem}")
+    def download_separated_stem(
+        stem: StemKey,
+        directory: Path = Depends(separation_directory),
+    ) -> FileResponse:
+        filename = f"{stem}.wav"
+        return FileResponse(
+            directory / filename, media_type="audio/wav", filename=filename,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
     async def _read_upload_stem(upload: UploadFile, stem_name: str) -> io.BytesIO:
         filename = upload.filename or f"{stem_name}.wav"
         suffix = Path(filename).suffix.lower()
@@ -266,7 +344,14 @@ def create_app(
         max_render_duration_sec: Optional[float] = Form(30.0),
         enable_limiter: bool = Form(True),
         target_peak_dbfs: float = Form(-1.0),
+        enable_eq: bool = Form(False),
+        eq_model_id: str = Form("auto"),
+        eq_auto_tone_gamma: float = Form(0.4),
+        enable_pan: bool = Form(False),
+        pan_model_id: str = Form("dsp"),
+        pan_mode: PanMode = Form("prompt_only"),
         demo_song: Optional[str] = Form(None),
+        separation_id: Optional[str] = Form(None),
         track_title: Optional[str] = Form(None),
         vocals: Optional[UploadFile] = File(None),
         drums: Optional[UploadFile] = File(None),
@@ -284,6 +369,8 @@ def create_app(
             )
         if not (-12.0 <= target_peak_dbfs <= 0.0):
             raise HTTPException(status_code=400, detail="Target peak limiter harus antara -12.0 hingga 0.0 dBFS.")
+        if not (0.0 <= eq_auto_tone_gamma <= 1.0):
+            raise HTTPException(status_code=400, detail="Bobot Auto-Tone EQ harus antara 0.0 hingga 1.0.")
         if analysis_end_sec is not None and analysis_end_sec < analysis_start_sec:
             raise HTTPException(status_code=400, detail="Detik akhir interval manual harus >= detik awal.")
 
@@ -328,11 +415,31 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        stem_sources: dict[str, object] = {}
-        source_mode = "demo" if demo_song else "upload"
-        resolved_title = (track_title or "").strip()
+        chosen_eq_model = None
+        if enable_eq:
+            try:
+                chosen_eq_model = model_registry.resolve_eq(eq_model_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        if demo_song:
+        try:
+            chosen_pan_model = model_registry.resolve_pan(pan_model_id) if enable_pan else None
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+
+        stem_sources: dict[str, object] = {}
+        source_mode = "song" if separation_id else "demo" if demo_song else "upload"
+        resolved_title = (track_title or "").strip()
+        uploads = {"vocals": vocals, "drums": drums, "bass": bass, "other": other}
+
+        if separation_id:
+            if demo_song:
+                raise HTTPException(status_code=400, detail="Pilih satu sumber audio untuk mixing.")
+            for stem_name, upload in uploads.items():
+                if upload is not None:
+                    stem_sources[stem_name] = await _read_upload_stem(upload, stem_name)
+            resolved_title = resolved_title or "mixture"
+        elif demo_song:
             song_map = {p.name: p for p in list_demo_test_songs(musdb_root)}
             if demo_song not in song_map:
                 raise HTTPException(status_code=404, detail=f"Lagu demo '{demo_song}' tidak ditemukan.")
@@ -342,7 +449,6 @@ def create_app(
             if not resolved_title:
                 resolved_title = demo_song
         else:
-            uploads = {"vocals": vocals, "drums": drums, "bass": bass, "other": other}
             missing = [s for s in STEM_NAMES if uploads[s] is None]
             if missing:
                 raise HTTPException(
@@ -352,8 +458,7 @@ def create_app(
             for stem_name in STEM_NAMES:
                 stem_sources[stem_name] = await _read_upload_stem(uploads[stem_name], stem_name)  # type: ignore[arg-type]
             if not resolved_title:
-                fname = (vocals.filename if vocals else None) or "Uploaded 4-Stem Mix"
-                resolved_title = Path(fname).stem
+                resolved_title = "mixture"
 
         render_cap = (
             None
@@ -361,9 +466,14 @@ def create_app(
             else float(max_render_duration_sec)
         )
 
-        try:
+        def render(directory: Path | None):
+            sources = stem_sources
+            original_path = None
+            if directory is not None:
+                sources = {name: directory / f"{name}.wav" for name in STEM_NAMES} | stem_sources
+                original_path = directory / "original.wav"
             result = predict_and_render_mix(
-                stem_sources=stem_sources,
+                stem_sources=sources,
                 prompt=cleaned_prompt,
                 checkpoint_path=chosen_model.path,
                 device=device,
@@ -374,13 +484,54 @@ def create_app(
                 analysis_mode=analysis_mode,
                 enable_limiter=bool(enable_limiter),
                 target_peak_dbfs=float(target_peak_dbfs),
-                include_original_mix=True,
+                include_original_mix=directory is None,
+                target_sample_rate=sf.info(original_path).samplerate if original_path is not None else None,
+                enable_eq=bool(enable_eq),
+                eq_checkpoint_path=chosen_eq_model.path if chosen_eq_model is not None else None,
+                eq_auto_tone_gamma=float(eq_auto_tone_gamma),
+                enable_pan=enable_pan,
+                pan_checkpoint_path=chosen_pan_model.path if chosen_pan_model else None,
+                pan_mode=pan_mode,
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Gagal memproses inferensi audio: {exc}") from exc
+            if original_path is not None:
+                frame_count = len(result["mix"])
+                original, sample_rate = sf.read(
+                    original_path, start=result["render_start_frame"],
+                    frames=frame_count, dtype="float32", always_2d=True,
+                )
+                if sample_rate != result["sample_rate"] or len(original) != frame_count:
+                    raise RuntimeError("Audio original dan hasil mix tidak sinkron.")
+                result["original_mix"] = original
+            return result
 
+        with ExitStack() as resources:
+            directory = resources.enter_context(borrow_separation(separation_id)) if separation_id else None
+            try:
+                result = await run_in_threadpool(render, directory) if directory is not None else render(None)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Gagal memproses inferensi audio: {exc}") from exc
+
+        history = dict(
+            track_title=resolved_title,
+            source_mode=source_mode,
+            demo_song=demo_song,
+            prompt=cleaned_prompt,
+            model_id=chosen_model.id,
+            model_used=str(result["model_used"]),
+            analysis_mode=str(result["analysis_mode"]),
+            analysis_windows_sec=list(result["analysis_windows_sec"]),
+            gains_db=result["gains_db"],
+            metrics=result["metrics"],
+            duration_sec=float(result["duration_sec"]),
+            latency_ms=float(result["latency_ms"]),
+            enable_eq=bool(enable_eq),
+            eq_model_used=result.get("eq_model_used"),
+            eq_db=result.get("eq_db") if enable_eq else None,
+            pan_model_id=chosen_pan_model.id if chosen_pan_model else None,
+            pan_mode=pan_mode,
+        )
         session = sessions.create_session(
             stems_stereo=result["stems_stereo"],
             mixed_audio=result["mix"],
@@ -388,25 +539,16 @@ def create_app(
             sample_rate=int(result["sample_rate"]),
             active_mask=result["active_mask"],
             ai_gains_db=result["gains_db"],
+            enable_eq=bool(enable_eq),
+            ai_eq_db=result.get("eq_db"),
+            pans=result["pans"] if enable_pan else None,
+            widths=result["widths"] if enable_pan else None,
+            guest_history=history if current_user is None else None,
         )
 
         saved_history_id: int | None = None
         if current_user is not None:
-            saved = db.record_mix(
-                user_id=current_user["id"],
-                track_title=resolved_title,
-                source_mode=source_mode,
-                demo_song=demo_song,
-                prompt=cleaned_prompt,
-                model_id=chosen_model.id,
-                model_used=str(result["model_used"]),
-                analysis_mode=str(result["analysis_mode"]),
-                analysis_windows_sec=list(result["analysis_windows_sec"]),
-                gains_db=result["gains_db"],
-                metrics=result["metrics"],
-                duration_sec=float(result["duration_sec"]),
-                latency_ms=float(result["latency_ms"]),
-            )
+            saved = db.record_mix(user_id=current_user["id"], **history)
             saved_history_id = int(saved["id"])
 
         return MixResponse(
@@ -416,6 +558,19 @@ def create_app(
             prompt=cleaned_prompt,
             gains_db=result["gains_db"],
             ai_gains_db=result["gains_db"],
+            enable_pan=enable_pan,
+            pan_model_id=chosen_pan_model.id if chosen_pan_model else None,
+            pan_mode=pan_mode,
+            pans=result["pans"],
+            widths=result["widths"],
+            enable_eq=bool(enable_eq),
+            eq_model_id=chosen_eq_model.id if chosen_eq_model is not None else None,
+            eq_model_used=result.get("eq_model_used"),
+            eq_auto_tone_gamma=float(result.get("eq_auto_tone_gamma", eq_auto_tone_gamma)),
+            eq_db=result.get("eq_db"),
+            ai_eq_db=result.get("eq_db"),
+            eq_tau_pred_db=result.get("eq_tau_pred_db"),
+            eq_band_profile_pred_db=result.get("eq_band_profile_pred_db"),
             loudness_measured_db=result["loudness_measured_db"],
             loudness_pred_db=result["loudness_pred_db"],
             balance_pred_db=result["balance_pred_db"],
@@ -431,6 +586,8 @@ def create_app(
             mixed_audio_url=f"/api/mix/{session.mix_id}/audio?variant=mixed&v={session.version}",
             original_audio_url=f"/api/mix/{session.mix_id}/audio?variant=original",
             saved_history_id=saved_history_id,
+            saved_history_owner_id=current_user["id"] if current_user else None,
+            guest_save_token=session.guest_save_token,
         )
 
     @app.post("/api/mix/{mix_id}/rerender", response_model=RerenderResponse)
@@ -442,6 +599,10 @@ def create_app(
             updated = sessions.rerender(
                 mix_id,
                 payload.gains_db,
+                eq_db=payload.eq_db,
+                enable_eq=payload.enable_eq,
+                pans=payload.pans,
+                widths=payload.widths,
                 enable_limiter=payload.enable_limiter,
                 target_peak_dbfs=payload.target_peak_dbfs,
             )
@@ -453,6 +614,10 @@ def create_app(
         return RerenderResponse(
             mix_id=mix_id,
             gains_db=updated["gains_db"],
+            enable_eq=bool(updated.get("enable_eq", False)),
+            eq_db=updated.get("eq_db"),
+            pans=updated["pans"],
+            widths=updated["widths"],
             enable_limiter=payload.enable_limiter,
             target_peak_dbfs=payload.target_peak_dbfs,
             metrics=AudioSafetyMetrics(**updated["metrics"]),
@@ -465,6 +630,7 @@ def create_app(
         mix_id: str,
         variant: str = Query("mixed", pattern="^(mixed|original)$"),
         download: bool = Query(False),
+        filename: Optional[str] = Query(default=None, max_length=140),
     ) -> FileResponse:
         try:
             audio_path = sessions.get_audio_path(mix_id, variant=variant)
@@ -473,10 +639,29 @@ def create_app(
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        filename = "final_mix.wav" if variant == "mixed" else "original_mix.wav"
+        default_name = "mixture.wav" if variant == "mixed" else "original_mix.wav"
+        resolved_name = default_name
+        if filename:
+            cleaned = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', " ", filename)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+            if cleaned.lower().endswith(".wav"):
+                cleaned = cleaned[:-4].strip(" .")
+            if cleaned:
+                resolved_name = f"{cleaned[:100]}.wav"
+
         headers = {"Cache-Control": "no-store"}
         if download:
-            headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+            ascii_fallback = (
+                resolved_name.encode("ascii", "ignore").decode("ascii").strip(" .")
+            )
+            if not ascii_fallback or ascii_fallback.lower() == ".wav":
+                ascii_fallback = default_name
+            elif not ascii_fallback.lower().endswith(".wav"):
+                ascii_fallback = f"{ascii_fallback}.wav"
+            utf8_encoded = quote(resolved_name, safe="")
+            headers["Content-Disposition"] = (
+                f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
+            )
         return FileResponse(path=audio_path, media_type="audio/wav", headers=headers)
 
     # --- User Library Endpoints (Authenticated RBAC) --------------------------
@@ -484,18 +669,54 @@ def create_app(
     @app.get("/api/library", response_model=list[MixHistoryItem])
     def list_library(
         scope: str = Query("mine", pattern="^(mine|all)$"),
+        favorites_only: bool = False,
         user: dict[str, Any] = Depends(require_user),
     ) -> list[MixHistoryItem]:
-        if scope == "all":
-            if user["role"] != "admin":
-                raise HTTPException(
-                    status_code=403,
-                    detail="Hanya Administrator yang dapat melihat riwayat seluruh pengguna.",
-                )
-            rows = db.list_mix_history(user_id=None)
-        else:
-            rows = db.list_mix_history(user_id=user["id"])
+        if scope == "all" and user["role"] != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Hanya Administrator yang dapat melihat riwayat seluruh pengguna.",
+            )
+        owner_id = None if scope == "all" and not favorites_only else user["id"]
+        rows = db.list_mix_history(user_id=owner_id, favorites_only=favorites_only)
         return [MixHistoryItem(**r) for r in rows]
+
+    @app.put("/api/library/{item_id}/favorite", response_model=MixHistoryItem)
+    def set_library_favorite(
+        item_id: int,
+        payload: MixFavoriteRequest,
+        user: dict[str, Any] = Depends(require_user),
+    ) -> MixHistoryItem:
+        try:
+            item = db.set_mix_favorite(item_id, user_id=user["id"], is_favorite=payload.is_favorite)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+        return MixHistoryItem(**item)
+
+    @app.post("/api/library/from-mix/{mix_id}", response_model=MixHistoryItem)
+    def save_guest_favorite(
+        mix_id: str,
+        payload: GuestFavoriteRequest,
+        user: dict[str, Any] = Depends(require_user),
+    ) -> MixHistoryItem:
+        try:
+            session = sessions.get_session(mix_id)
+            with session.render_lock:
+                key = session.guest_save_token
+                if key is None or not compare_digest(key.encode(), payload.token.encode()):
+                    raise KeyError("Mix tidak tersedia untuk disimpan.")
+                if session.guest_history is not None:
+                    item = db.record_mix(user_id=user["id"], is_favorite=True, **session.guest_history)
+                    session.guest_favorite_claim = (user["id"], item["id"])
+                    session.guest_history = None
+                else:
+                    claim = session.guest_favorite_claim
+                    if claim is None or claim[0] != user["id"]:
+                        raise KeyError("Mix tidak tersedia untuk disimpan.")
+                    item = db.set_mix_favorite(claim[1], user_id=user["id"], is_favorite=True)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+        return MixHistoryItem(**item)
 
     @app.delete("/api/library/{item_id}")
     def delete_library_item(

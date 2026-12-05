@@ -22,11 +22,13 @@ import soundfile as sf
 import torch
 from scipy.signal import resample_poly
 
+from wadidaw.data.eq_prompts import parse_prompt_to_eq_db
 from wadidaw.data.features import (
     ACTIVE_THRESHOLD_DB,
     EXCERPT_DURATION_SEC,
     GAIN_MAX_DB,
     GAIN_MIN_DB,
+    SAMPLE_RATE_MODEL,
     SAMPLE_RATE_RAW,
     active_stem_mask,
     compute_gain_targets,
@@ -35,14 +37,36 @@ from wadidaw.data.features import (
     normalize_logmel_for_model,
     resample_to_16k_mono,
 )
+from wadidaw.data.pan_prompts import parse_prompt_to_spatial
 from wadidaw.data.musdb import ROOT, render_gain_staged_mix
 from wadidaw.data.openl3_features import OPENL3_FRAMES, extract_openl3_embeddings
 from wadidaw.data.prompts import STEM_NAMES, parse_prompt_to_balance
+from wadidaw.dsp_eq import (
+    DEFAULT_AUTO_TONE_GAMMA,
+    DEFAULT_GUARDRAIL_SIGMA,
+    EQ_BAND_NAMES,
+    EQ_MAX_DB,
+    EQ_MIN_DB,
+    apply_eq_guardrail_torch,
+    center_eq_bands_torch,
+    compute_spectral_eq_features,
+)
+from wadidaw.dsp_pan import (
+    DEFAULT_AUTO_SPATIAL_GAMMA,
+    PAN_MAX,
+    PAN_MIN,
+    WIDTH_MAX,
+    WIDTH_MIN,
+    compute_pan_target_torch,
+    compute_spatial_state_torch,
+)
 from wadidaw.models.encoder_probe import (
     is_encoder_probe_payload,
     load_encoder_probe_checkpoint,
 )
+from wadidaw.models.eq_probe import EQProbeModel, load_eq_probe_checkpoint
 from wadidaw.models.fusion import build_model
+from wadidaw.models.pan_probe import PanProbeModel, load_pan_probe_checkpoint
 
 
 CHECKPOINT_DIR = ROOT / "outputs" / "checkpoints"
@@ -51,11 +75,106 @@ PRODUCTION_CHECKPOINT_DIR = ROOT / "outputs" / "production"
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE: dict[tuple[str, int, str], tuple[torch.nn.Module, dict[str, Any]]] = {}
 
+_EQ_MODEL_CACHE_LOCK = threading.Lock()
+_EQ_MODEL_CACHE: dict[tuple[str, int, str], tuple[EQProbeModel, dict[str, Any]]] = {}
+
+_PAN_MODEL_CACHE_LOCK = threading.Lock()
+_PAN_MODEL_CACHE: dict[tuple[Path, int, torch.device], PanProbeModel] = {}
+
+# Training-set stereo reference used to evaluate the DSP panning method.
+_DSP_SPATIAL_REFERENCE = (
+    (.0026752783, .16373156), (.011082665, .18128945),
+    (.012031552, .08868295), (.013856488, .32004642),
+)
+
 
 def clear_model_cache() -> None:
-    """Release all cached models from memory."""
+    """Release cached inference models from memory."""
     with _MODEL_CACHE_LOCK:
         _MODEL_CACHE.clear()
+    with _EQ_MODEL_CACHE_LOCK:
+        _EQ_MODEL_CACHE.clear()
+    with _PAN_MODEL_CACHE_LOCK:
+        _PAN_MODEL_CACHE.clear()
+
+
+def load_trained_pan_model(checkpoint_path: Path | str, device: torch.device) -> PanProbeModel:
+    path = Path(checkpoint_path).resolve()
+    key = (path, path.stat().st_mtime_ns, device)
+    with _PAN_MODEL_CACHE_LOCK:
+        if key not in _PAN_MODEL_CACHE:
+            model, _ = load_pan_probe_checkpoint(path, device=device)
+            if model.encoder_name != "stereo_cnn":
+                raise ValueError("Checkpoint panning harus menggunakan Stereo CNN.")
+            _PAN_MODEL_CACHE.clear()
+            _PAN_MODEL_CACHE[key] = model
+        return _PAN_MODEL_CACHE[key]
+
+
+def load_trained_eq_model(
+    checkpoint_path: Path | str,
+    device: torch.device | str = "cpu",
+    *,
+    use_cache: bool = True,
+) -> tuple[EQProbeModel, dict[str, Any]]:
+    """Lazy-load a trained Stage 2 3-Band EQ checkpoint onto `device` (CPU-safe, cached)."""
+    path = Path(checkpoint_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"EQ checkpoint not found: {path}")
+
+    device_str = str(torch.device(device))
+    mtime_ns = path.stat().st_mtime_ns
+    cache_key = (str(path), mtime_ns, device_str)
+
+    if use_cache:
+        with _EQ_MODEL_CACHE_LOCK:
+            cached = _EQ_MODEL_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+
+    model, payload = load_eq_probe_checkpoint(path, device=device)
+    meta = dict(payload)
+    meta.setdefault("checkpoint_format", "eq_probe")
+    meta.setdefault("model_name", f"eq_probe_{payload['encoder']}")
+
+    if use_cache:
+        with _EQ_MODEL_CACHE_LOCK:
+            if len(_EQ_MODEL_CACHE) >= 1:
+                _EQ_MODEL_CACHE.clear()
+            _EQ_MODEL_CACHE[cache_key] = (model, meta)
+
+    return model, meta
+
+
+def _zero_eq_dict() -> dict[str, dict[str, float]]:
+    return {name: {b: 0.0 for b in EQ_BAND_NAMES} for name in STEM_NAMES}
+
+
+def _eq_array_to_dict(arr: np.ndarray) -> dict[str, dict[str, float]]:
+    return {
+        name: {b: round(float(arr[i, j]), 2) for j, b in enumerate(EQ_BAND_NAMES)}
+        for i, name in enumerate(STEM_NAMES)
+    }
+
+
+def _parse_eq_db_array(
+    eq_db: Mapping[str, Mapping[str, float]] | np.ndarray | None,
+) -> np.ndarray | None:
+    if eq_db is None:
+        return None
+    if isinstance(eq_db, Mapping):
+        arr = np.zeros((4, 3), dtype=np.float32)
+        for i, stem in enumerate(STEM_NAMES):
+            bands = eq_db.get(stem)
+            if bands is None:
+                continue
+            for j, b in enumerate(EQ_BAND_NAMES):
+                arr[i, j] = float(bands.get(b, 0.0))
+    else:
+        arr = np.asarray(eq_db, dtype=np.float32)
+        if arr.shape != (4, 3):
+            raise ValueError(f"Expected (4, 3) EQ values in dB, got {arr.shape}.")
+    return np.clip(arr, EQ_MIN_DB, EQ_MAX_DB).astype(np.float32)
 
 
 def load_trained_model(
@@ -121,6 +240,8 @@ def load_stem_waveforms(
     stem_sources: Mapping[str, Path | str | np.ndarray | Any],
     max_duration_sec: float | None = None,
     allow_resample_mismatch: bool = True,
+    *,
+    target_sample_rate: int | None = None,
 ) -> tuple[dict[str, np.ndarray], int]:
     """Load and frame-align 4 stems (`vocals`, `drums`, `bass`, `other`) as `(frames, 2)` float32 arrays."""
     raw_loaded: dict[str, tuple[np.ndarray, int]] = {}
@@ -156,7 +277,7 @@ def load_stem_waveforms(
     if len(unique_srs) > 1 and not allow_resample_mismatch:
         raise ValueError(f"Sample rate mismatch across stems: {unique_srs} Hz.")
 
-    target_sr = max(unique_srs)
+    target_sr = target_sample_rate if target_sample_rate is not None else max(unique_srs)
     loaded: dict[str, np.ndarray] = {}
     for name in STEM_NAMES:
         arr, sr_int = raw_loaded[name]
@@ -323,10 +444,14 @@ def rerender_stems_with_gains(
     gains_db: Mapping[str, float] | np.ndarray,
     active_mask: Mapping[str, bool] | np.ndarray | None = None,
     *,
+    eq_db: Mapping[str, Mapping[str, float]] | np.ndarray | None = None,
+    pans: Mapping[str, float] | None = None,
+    widths: Mapping[str, float] | None = None,
+    sample_rate: int = SAMPLE_RATE_RAW,
     enable_limiter: bool = True,
     target_peak_dbfs: float = -1.0,
 ) -> dict[str, Any]:
-    """Render 4 stereo stems with explicit gains and optional Safety Peak Limiter."""
+    """Render 4 stereo stems with explicit gains, optional 3-band EQ, and optional Safety Peak Limiter."""
     if isinstance(gains_db, Mapping):
         gains_vec = np.array([float(gains_db[s]) for s in STEM_NAMES], dtype=np.float32)
     else:
@@ -340,11 +465,24 @@ def rerender_stems_with_gains(
     else:
         mask_arr = np.asarray(active_mask, dtype=bool)
 
+    def spatial_values(values, minimum, maximum, label):
+        if values is None:
+            return None
+        if values.keys() != set(STEM_NAMES):
+            raise ValueError(f"Isi nilai {label} untuk keempat stem.")
+        vector = np.array([values[name] for name in STEM_NAMES], dtype=np.float32)
+        if not (np.isfinite(vector) & (vector >= minimum) & (vector <= maximum)).all():
+            raise ValueError(f"Nilai {label} harus antara {minimum:g} dan {maximum:g}.")
+        return vector
+
     rendered = render_gain_staged_mix(
         stems_stereo=dict(stems_stereo),
         gains_db=gains_vec,
         active_mask=mask_arr,
-        pans=np.zeros(4, dtype=np.float32),
+        pans=spatial_values(pans, PAN_MIN, PAN_MAX, "pan"),
+        widths=spatial_values(widths, WIDTH_MIN, WIDTH_MAX, "width"),
+        eq_db=_parse_eq_db_array(eq_db),
+        sample_rate=int(sample_rate),
     )
     mix = rendered["mix"]
     if enable_limiter:
@@ -363,6 +501,9 @@ def rerender_stems_with_gains(
 
     return {
         "gains_db": rendered["effective_gains_db"],
+        "eq_db": rendered.get("effective_eq_db", _zero_eq_dict()),
+        "pans": rendered["effective_pans"],
+        "widths": rendered["effective_widths"],
         "mix": mix,
         "metrics": metrics,
     }
@@ -376,6 +517,11 @@ def _infer_single_window(
     device: torch.device | str,
     *,
     cached_raw_r: torch.Tensor | None = None,
+    enable_eq: bool = False,
+    eq_model: EQProbeModel | None = None,
+    cached_raw_tau: torch.Tensor | None = None,
+    eq_auto_tone_gamma: float = DEFAULT_AUTO_TONE_GAMMA,
+    eq_guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
 ) -> dict[str, Any]:
     from wadidaw.models.encoder_probe import EncoderProbeModel, compute_level_features
 
@@ -446,6 +592,58 @@ def _infer_single_window(
         gains_vec = np.asarray(targets["gains_db"], dtype=np.float32)
         balance_pred_vec = np.asarray(targets["balance_target"], dtype=np.float32)
 
+    eq_vec = np.zeros((4, 3), dtype=np.float32)
+    eq_tau_vec = None
+    eq_band_vec = None
+    if enable_eq:
+        dev = torch.device(device)
+        mask_tensor = torch.from_numpy(mask_np).unsqueeze(0).to(device=dev)
+        if eq_model is not None:
+            audio_tensor_eq = torch.from_numpy(stems_16k_arr).unsqueeze(0).to(device=dev, dtype=torch.float32)
+            if cached_raw_tau is not None:
+                mask_3d = mask_tensor.to(dtype=torch.float32).unsqueeze(-1)
+                ref_mean = eq_model.ref_mean.to(device=dev, dtype=torch.float32).unsqueeze(0)
+                ref_std = eq_model.ref_std.to(device=dev, dtype=torch.float32).unsqueeze(0)
+                band_pred = ref_mean.clone() * mask_3d
+                if eq_model.mode != "text_only" and eq_model.encoder is not None and eq_model.band_profile_head is not None:
+                    spec_feats = compute_spectral_eq_features(audio_tensor_eq).to(dtype=audio_tensor_eq.dtype)
+                    tokens = eq_model.encoder(audio_tensor_eq)
+                    h = eq_model.enc_proj(tokens) + eq_model.stem_embedding + eq_model.spectral_mlp(spec_feats).unsqueeze(2)
+                    raw_b = eq_model.band_profile_head(eq_model.stem_norm(h.mean(dim=2)))
+                    band_pred = center_eq_bands_torch(raw_b).float() * mask_3d
+                tau_pred = center_eq_bands_torch(cached_raw_tau.float()) * mask_3d
+                eq_raw = (tau_pred + float(eq_auto_tone_gamma) * (ref_mean - band_pred)) * mask_3d
+                eq_pred = (
+                    apply_eq_guardrail_torch(
+                        eq_raw,
+                        band_pred,
+                        ref_mean,
+                        ref_std,
+                        guardrail_sigma=float(eq_guardrail_sigma),
+                    )
+                    * mask_3d
+                ).clamp(EQ_MIN_DB, EQ_MAX_DB)
+                eq_vec = eq_pred.squeeze(0).detach().cpu().numpy().astype(np.float32)
+                eq_tau_vec = tau_pred.squeeze(0).detach().cpu().numpy().astype(np.float32)
+                eq_band_vec = band_pred.squeeze(0).detach().cpu().numpy().astype(np.float32)
+            else:
+                eq_out = eq_model(
+                    audio_tensor_eq,
+                    [prompt],
+                    active_mask=mask_tensor,
+                    auto_tone_gamma=float(eq_auto_tone_gamma),
+                    guardrail_sigma=float(eq_guardrail_sigma),
+                    clamp_output=True,
+                )
+                eq_vec = eq_out["eq_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+                eq_tau_vec = eq_out["tau_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+                eq_band_vec = eq_out["band_profile_pred"].squeeze(0).detach().cpu().numpy().astype(np.float32)
+        else:
+            parsed_eq = parse_prompt_to_eq_db(prompt)
+            eq_tau_vec = np.asarray(parsed_eq["tau_target"], dtype=np.float32)
+            eq_tau_vec[~mask_np] = 0.0
+            eq_vec = np.clip(eq_tau_vec, EQ_MIN_DB, EQ_MAX_DB).astype(np.float32)
+
     return {
         "loudness_dsp": loudness_dsp,
         "mask": mask_np,
@@ -453,6 +651,9 @@ def _infer_single_window(
         "pans": pans_vec,
         "loudness_pred": loudness_pred_vec,
         "balance_pred": balance_pred_vec,
+        "eq": eq_vec,
+        "eq_tau_pred": eq_tau_vec,
+        "eq_band_pred": eq_band_vec,
     }
 
 
@@ -471,8 +672,16 @@ def predict_and_render_mix(
     enable_limiter: bool = False,
     target_peak_dbfs: float = -1.0,
     include_original_mix: bool = False,
+    target_sample_rate: int | None = None,
+    enable_eq: bool = False,
+    eq_checkpoint_path: Path | str | None = None,
+    eq_auto_tone_gamma: float = DEFAULT_AUTO_TONE_GAMMA,
+    eq_guardrail_sigma: float = DEFAULT_GUARDRAIL_SIGMA,
+    enable_pan: bool = False,
+    pan_checkpoint_path: Path | str | None = None,
+    pan_mode: str = "prompt_only",
 ) -> dict[str, Any]:
-    """Run multimodal gain staging inference and render the stereo mix.
+    """Run gain staging and optional EQ and panning before rendering the stereo mix.
 
     Note: `enable_limiter` defaults to `False` on the low-level function to preserve exact
     backward compatibility with unit tests, while the FastAPI layer defaults it to `True`.
@@ -482,8 +691,10 @@ def predict_and_render_mix(
     t0 = time.perf_counter()
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Prompt teks Bahasa Indonesia tidak boleh kosong.")
+    if pan_mode not in ("prompt_only", "auto_balance"):
+        raise ValueError("Mode panning harus Prompt-Only atau Auto-Balance.")
 
-    stems_full, sr = load_stem_waveforms(stem_sources, max_duration_sec=None)
+    stems_full, sr = load_stem_waveforms(stem_sources, target_sample_rate=target_sample_rate)
     full_frames = len(stems_full["vocals"])
     win_frames = int(round(EXCERPT_DURATION_SEC * sr))
 
@@ -503,6 +714,7 @@ def predict_and_render_mix(
         analysis_intervals_sec=analysis_intervals_sec,
     )
 
+    render_start = 0
     # Slice render preview window around the first active analysis segment when max_render_duration_sec is capped
     if max_render_duration_sec is not None and max_render_duration_sec > 0:
         render_frames = min(full_frames, int(round(max_render_duration_sec * sr)))
@@ -524,7 +736,29 @@ def predict_and_render_mix(
         model, payload = load_trained_model(checkpoint_path, device=device)
         model_used = str(payload.get("model_name", "m3"))
 
-    # Precompute IndoBERT text branch once when evaluating > 1 window on EncoderProbeModel
+    # Lazy-load Stage 2 3-Band EQ model only when explicitly enabled
+    eq_model: EQProbeModel | None = None
+    eq_model_used: str | None = None
+    if enable_eq:
+        eq_model_used = "eq_rule_fallback"
+        if eq_checkpoint_path is not None and Path(eq_checkpoint_path).is_file():
+            eq_model, eq_payload = load_trained_eq_model(eq_checkpoint_path, device=device)
+            eq_model_used = str(eq_payload.get("model_name", f"eq_probe_{eq_payload.get('encoder', 'eq')}"))
+
+    spatial_device = torch.device(device)
+    pan_model = None
+    spatial_intent = None
+    spatial_gamma = DEFAULT_AUTO_SPATIAL_GAMMA if pan_mode == "auto_balance" else 0.
+    if enable_pan:
+        if pan_checkpoint_path is not None:
+            pan_model = load_trained_pan_model(pan_checkpoint_path, spatial_device)
+            spatial_intent = pan_model.text([prompt], spatial_device)
+            spatial_reference = pan_model.reference
+        else:
+            spatial_intent = torch.from_numpy(parse_prompt_to_spatial(prompt)).to(spatial_device).unsqueeze(0)
+            spatial_reference = torch.tensor(_DSP_SPATIAL_REFERENCE, device=spatial_device)
+
+    # Precompute IndoBERT text branches once when evaluating > 1 window
     cached_raw_r: torch.Tensor | None = None
     if (
         isinstance(model, EncoderProbeModel)
@@ -534,12 +768,49 @@ def predict_and_render_mix(
     ):
         cached_raw_r = model.text_branch([prompt], torch.device(device))
 
+    cached_raw_tau: torch.Tensor | None = None
+    if (
+        enable_eq
+        and isinstance(eq_model, EQProbeModel)
+        and eq_model.mode != "audio_only"
+        and eq_model.text_branch is not None
+        and len(window_starts) > 1
+    ):
+        cached_raw_tau = eq_model.text_branch([prompt], torch.device(device))
+
     window_results = []
     for start_frame in window_starts:
         win_slice = {name: stems_full[name][start_frame : start_frame + win_frames] for name in STEM_NAMES}
-        window_results.append(
-            _infer_single_window(win_slice, sr, prompt, model, device, cached_raw_r=cached_raw_r)
+        window = _infer_single_window(
+            win_slice,
+            sr,
+            prompt,
+            model,
+            device,
+            cached_raw_r=cached_raw_r,
+            enable_eq=bool(enable_eq),
+            eq_model=eq_model,
+            cached_raw_tau=cached_raw_tau,
+            eq_auto_tone_gamma=float(eq_auto_tone_gamma),
+            eq_guardrail_sigma=float(eq_guardrail_sigma),
         )
+        if enable_pan:
+            spatial_mask = torch.from_numpy(window["mask"]).to(spatial_device).unsqueeze(0)
+            state = spatial_reference
+            if spatial_gamma:
+                stereo = np.stack([
+                    _resample_stereo_array(win_slice[name], sr, SAMPLE_RATE_MODEL).T for name in STEM_NAMES
+                ])
+                stereo_tensor = torch.from_numpy(stereo).to(spatial_device).unsqueeze(0)
+                state = (
+                    pan_model.predict_stereo_state(stereo_tensor)
+                    if pan_model is not None else compute_spatial_state_torch(stereo_tensor)
+                )
+            controls = compute_pan_target_torch(
+                spatial_intent, state, spatial_reference, spatial_mask, spatial_gamma
+            )
+            window["pans"], window["widths"] = controls[0].cpu().numpy().T
+        window_results.append(window)
 
     # Aggregate predictions across selected windows (per-stem active-window mean)
     masks = np.stack([w["mask"] for w in window_results], axis=0)  # (W, 4)
@@ -548,8 +819,14 @@ def predict_and_render_mix(
     loudness_dsp = np.zeros(4, dtype=np.float32)
     gains_vec = np.zeros(4, dtype=np.float32)
     pans_vec = np.zeros(4, dtype=np.float32)
+    widths_vec = np.ones(4, dtype=np.float32) if enable_pan else None
+    eq_vec = np.zeros((4, 3), dtype=np.float32)
+    eq_tau_vec = np.zeros((4, 3), dtype=np.float32)
+    eq_band_vec = np.zeros((4, 3), dtype=np.float32)
     has_l_pred = all(w["loudness_pred"] is not None for w in window_results)
     has_r_pred = all(w["balance_pred"] is not None for w in window_results)
+    has_eq_tau = bool(enable_eq and all(w["eq_tau_pred"] is not None for w in window_results))
+    has_eq_band = bool(enable_eq and all(w["eq_band_pred"] is not None for w in window_results))
     l_pred_vec = np.zeros(4, dtype=np.float32)
     r_pred_vec = np.zeros(4, dtype=np.float32)
 
@@ -559,6 +836,14 @@ def predict_and_render_mix(
             loudness_dsp[stem_idx] = float(np.mean([w["loudness_dsp"][stem_idx] for w in active_ws]))
             gains_vec[stem_idx] = float(np.mean([w["gains"][stem_idx] for w in active_ws]))
             pans_vec[stem_idx] = float(np.mean([w["pans"][stem_idx] for w in active_ws]))
+            if widths_vec is not None:
+                widths_vec[stem_idx] = float(np.mean([w["widths"][stem_idx] for w in active_ws]))
+            if enable_eq:
+                eq_vec[stem_idx] = np.mean([w["eq"][stem_idx] for w in active_ws], axis=0)
+                if has_eq_tau:
+                    eq_tau_vec[stem_idx] = np.mean([w["eq_tau_pred"][stem_idx] for w in active_ws], axis=0)
+                if has_eq_band:
+                    eq_band_vec[stem_idx] = np.mean([w["eq_band_pred"][stem_idx] for w in active_ws], axis=0)
             if has_l_pred:
                 l_pred_vec[stem_idx] = float(np.mean([w["loudness_pred"][stem_idx] for w in active_ws]))
             if has_r_pred:
@@ -567,18 +852,24 @@ def predict_and_render_mix(
             loudness_dsp[stem_idx] = float(np.mean([w["loudness_dsp"][stem_idx] for w in window_results]))
 
     gains_vec = np.clip(gains_vec, GAIN_MIN_DB, GAIN_MAX_DB)
+    eq_vec = np.clip(eq_vec, EQ_MIN_DB, EQ_MAX_DB)
     loudness_pred_dict = (
         {name: round(float(l_pred_vec[i]), 2) for i, name in enumerate(STEM_NAMES)} if has_l_pred else None
     )
     balance_pred_dict = (
         {name: round(float(r_pred_vec[i]), 2) for i, name in enumerate(STEM_NAMES)} if has_r_pred else None
     )
+    eq_tau_pred_dict = _eq_array_to_dict(eq_tau_vec) if has_eq_tau else None
+    eq_band_pred_dict = _eq_array_to_dict(eq_band_vec) if has_eq_band else None
 
     render_result = render_gain_staged_mix(
         stems_stereo=stems_stereo,
         gains_db=gains_vec,
         active_mask=mask_np,
-        pans=pans_vec,
+        pans=np.round(pans_vec, 4) if enable_pan else pans_vec,
+        widths=widths_vec,
+        eq_db=eq_vec if enable_eq else None,
+        sample_rate=sr,
     )
     mix = render_result["mix"]
     if enable_limiter:
@@ -600,6 +891,13 @@ def predict_and_render_mix(
         "prompt": prompt,
         "gains_db": render_result["effective_gains_db"],
         "pans": render_result.get("effective_pans", {}),
+        "widths": render_result["effective_widths"],
+        "enable_eq": bool(enable_eq),
+        "eq_model_used": eq_model_used,
+        "eq_auto_tone_gamma": float(eq_auto_tone_gamma),
+        "eq_db": render_result.get("effective_eq_db", _zero_eq_dict()),
+        "eq_tau_pred_db": eq_tau_pred_dict,
+        "eq_band_profile_pred_db": eq_band_pred_dict,
         "loudness_measured_db": {name: round(float(loudness_dsp[i]), 2) for i, name in enumerate(STEM_NAMES)},
         "loudness_pred_db": loudness_pred_dict,
         "balance_pred_db": balance_pred_dict,
@@ -609,6 +907,7 @@ def predict_and_render_mix(
         "mix": mix,
         "sample_rate": sr,
         "duration_sec": round(total_frames / float(sr), 3),
+        "render_start_frame": render_start,
         "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "metrics": metrics,
         "stems_stereo": stems_stereo,

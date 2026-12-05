@@ -3,13 +3,14 @@ numpy>=1.26
 scipy>=1.13.0
 soundfile>=0.12.1
 torch>=2.2.0
+demucs==4.0.1
 transformers>=4.40.0
 matplotlib>=3.8.0
 pandas>=2.2.0
 pyyaml>=6.0.1
 
 # FastAPI backend runtime & testing
-fastapi>=0.115.0
+fastapi>=0.118.0
 uvicorn>=0.32.0
 python-multipart>=0.0.12
 httpx>=0.27.0

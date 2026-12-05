@@ -2,12 +2,16 @@ import type {
   AdminOverviewResponse,
   AnalysisMode,
   AuthResponse,
+  EqMap,
   HealthResponse,
   MixHistoryItem,
   MixResponse,
   ModelInfo,
+  PanControls,
+  PanMode,
   PresetsResponse,
   RerenderResponse,
+  SeparationJob,
   StemKey,
   UserPublic,
   UserRole,
@@ -44,6 +48,12 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers;
 }
 
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+  }
+}
+
 async function parseJsonOrThrow<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `Permintaan gagal (HTTP ${response.status})`;
@@ -55,7 +65,7 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
     } catch {
       // Ignore non-JSON error bodies
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
   return (await response.json()) as T;
 }
@@ -70,9 +80,28 @@ export async function fetchModels(): Promise<ModelInfo[]> {
   return parseJsonOrThrow<ModelInfo[]>(res);
 }
 
+export async function fetchEqModels(): Promise<ModelInfo[]> {
+  const res = await fetch("/api/eq-models");
+  return parseJsonOrThrow<ModelInfo[]>(res);
+}
+
+export async function fetchPanModels(): Promise<ModelInfo[]> {
+  return parseJsonOrThrow<ModelInfo[]>(await fetch("/api/pan-models"));
+}
+
 export async function fetchPresets(): Promise<PresetsResponse> {
   const res = await fetch("/api/presets");
   return parseJsonOrThrow<PresetsResponse>(res);
+}
+
+export async function createSeparation(song: File): Promise<SeparationJob> {
+  const body = new FormData();
+  body.append("song", song, song.name);
+  return parseJsonOrThrow(await fetch("/api/separations", { method: "POST", body }));
+}
+
+export async function fetchSeparation(id: string, signal: AbortSignal): Promise<SeparationJob> {
+  return parseJsonOrThrow(await fetch(`/api/separations/${encodeURIComponent(id)}`, { signal, cache: "no-store" }));
 }
 
 export interface CreateMixParams {
@@ -85,9 +114,16 @@ export interface CreateMixParams {
   maxRenderDurationSec: number | null;
   enableLimiter: boolean;
   targetPeakDbfs: number;
+  enableEq?: boolean;
+  eqModelId?: string;
+  eqAutoToneGamma?: number;
+  enablePan: boolean;
+  panModelId: string;
+  panMode: PanMode;
   demoSong?: string | null;
+  separationId?: string;
   trackTitle?: string;
-  stems?: Partial<Record<StemKey, File>>;
+  stems?: Partial<Record<StemKey, File | null>>;
 }
 
 export async function createMix(params: CreateMixParams): Promise<MixResponse> {
@@ -113,15 +149,28 @@ export async function createMix(params: CreateMixParams): Promise<MixResponse> {
   }
   form.append("enable_limiter", String(params.enableLimiter));
   form.append("target_peak_dbfs", String(params.targetPeakDbfs));
+  form.append("enable_eq", String(Boolean(params.enableEq)));
+  form.append("enable_pan", String(params.enablePan));
+  form.append("pan_model_id", params.panModelId);
+  form.append("pan_mode", params.panMode);
+  if (params.eqModelId) {
+    form.append("eq_model_id", params.eqModelId);
+  }
+  if (params.eqAutoToneGamma !== undefined) {
+    form.append("eq_auto_tone_gamma", String(params.eqAutoToneGamma));
+  }
   if (params.trackTitle) {
     form.append("track_title", params.trackTitle);
   }
 
   if (params.demoSong) {
     form.append("demo_song", params.demoSong);
-  } else if (params.stems) {
+  } else {
+    if (params.separationId) {
+      form.append("separation_id", params.separationId);
+    }
     for (const stem of ["vocals", "drums", "bass", "other"] as const) {
-      const file = params.stems[stem];
+      const file = params.stems?.[stem];
       if (file) {
         form.append(stem, file, file.name);
       }
@@ -140,16 +189,25 @@ export async function rerenderMix(
   mixId: string,
   gainsDb: Record<StemKey, number>,
   enableLimiter: boolean,
-  targetPeakDbfs: number
+  targetPeakDbfs: number,
+  options?: { eqDb?: EqMap | null; enableEq?: boolean; panning?: PanControls }
 ): Promise<RerenderResponse> {
+  const body: Record<string, unknown> = {
+    gains_db: gainsDb,
+    enable_limiter: enableLimiter,
+    target_peak_dbfs: targetPeakDbfs,
+    ...options?.panning,
+  };
+  if (options?.eqDb !== undefined) {
+    body.eq_db = options.eqDb;
+  }
+  if (options?.enableEq !== undefined) {
+    body.enable_eq = options.enableEq;
+  }
   const res = await fetch(`/api/mix/${encodeURIComponent(mixId)}/rerender`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      gains_db: gainsDb,
-      enable_limiter: enableLimiter,
-      target_peak_dbfs: targetPeakDbfs,
-    }),
+    body: JSON.stringify(body),
   });
   return parseJsonOrThrow<RerenderResponse>(res);
 }
@@ -186,9 +244,27 @@ export async function fetchCurrentUser(): Promise<UserPublic> {
   return parseJsonOrThrow<UserPublic>(res);
 }
 
-export async function fetchLibrary(scope: "mine" | "all" = "mine"): Promise<MixHistoryItem[]> {
-  const res = await fetch(`/api/library?scope=${scope}`, { headers: authHeaders() });
+export async function fetchLibrary(scope: "mine" | "all" = "mine", favoritesOnly = false): Promise<MixHistoryItem[]> {
+  const res = await fetch(`/api/library?scope=${scope}&favorites_only=${favoritesOnly}`, { headers: authHeaders() });
   return parseJsonOrThrow<MixHistoryItem[]>(res);
+}
+
+export async function setLibraryFavorite(itemId: number, isFavorite: boolean): Promise<MixHistoryItem> {
+  const res = await fetch(`/api/library/${itemId}/favorite`, {
+    method: "PUT",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ is_favorite: isFavorite }),
+  });
+  return parseJsonOrThrow<MixHistoryItem>(res);
+}
+
+export async function saveGuestFavorite(mixId: string, token: string): Promise<MixHistoryItem> {
+  const res = await fetch(`/api/library/from-mix/${encodeURIComponent(mixId)}`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ token }),
+  });
+  return parseJsonOrThrow<MixHistoryItem>(res);
 }
 
 export async function deleteLibraryItem(itemId: number): Promise<void> {

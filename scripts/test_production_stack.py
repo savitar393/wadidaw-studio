@@ -42,7 +42,7 @@ from wadidaw.models.encoder_probe import (
     compute_level_features,
     load_encoder_probe_checkpoint,
 )
-from scripts.train_production_ast import train_production_model
+from scripts.train_production_ast import ensure_prompts_full_manifests, train_production_model
 
 
 class _MockTextBranch(nn.Module):
@@ -86,12 +86,12 @@ class ProductionStackTests(unittest.TestCase):
         clear_model_cache()
 
     def test_compositional_augmentation_zero_holdout_leakage(self) -> None:
-        train_m = ROOT / "data" / "cache" / "prompts_full" / "train_samples.json"
-        val_m = ROOT / "data" / "cache" / "prompts_full" / "validation_samples.json"
-        ts_m = ROOT / "data" / "cache" / "prompts_full" / "test_synthetic_samples.json"
-        th_m = ROOT / "data" / "prompts" / "test_human_samples.json"
-
-        guard = HoldoutGuard.from_manifests(train_m, val_m, ts_m, th_m)
+        with tempfile.TemporaryDirectory() as tmp:
+            manifests = ensure_prompts_full_manifests(full_dir=Path(tmp))
+            guard = HoldoutGuard.from_manifests(
+                manifests["train"], manifests["validation"],
+                manifests["test_synthetic"], manifests["test_human"],
+            )
         self.assertGreaterEqual(len(guard.forbidden_balance_targets), 5)
         self.assertGreater(len(guard.forbidden_prompts), 400)
 
@@ -699,6 +699,23 @@ class ProductionStackTests(unittest.TestCase):
 
                 all_lib = client.get("/api/library?scope=all", headers=admin_headers).json()
                 self.assertEqual(len(all_lib), 2)
+
+                self.assertFalse(u_lib[0]["is_favorite"])
+                favorite_url = f"/api/library/{user_hist_id}/favorite"
+                self.assertEqual(
+                    client.put(favorite_url, headers=admin_headers, json={"is_favorite": True}).status_code,
+                    404,
+                )
+                favorite = client.put(favorite_url, headers=user_headers, json={"is_favorite": True})
+                self.assertEqual(favorite.status_code, 200, favorite.text)
+                self.assertTrue(favorite.json()["is_favorite"])
+                favorites = client.get("/api/library?favorites_only=true", headers=user_headers)
+                self.assertEqual([item["id"] for item in favorites.json()], [user_hist_id])
+                admin_favorites = client.get("/api/library?scope=all&favorites_only=true", headers=admin_headers)
+                self.assertEqual(admin_favorites.json(), [])
+                self.assertFalse(client.put(
+                    favorite_url, headers=user_headers, json={"is_favorite": False}
+                ).json()["is_favorite"])
 
                 # Ownership check: standard user cannot delete admin's mix (403)
                 self.assertEqual(

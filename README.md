@@ -26,6 +26,20 @@ Di Kaggle, folder repo berada di `/kaggle/working/wadidaw-studio/` dan ZIP unduh
 
 ---
 
+## Stage 3A · Panning dan stereo width
+
+Siapkan paket Colab dari root proyek dengan environment Python aktif. Builder membaca empat stem asli MUSDB18-HQ dan timestamp manifest Gain/EQ.
+
+```bash
+python -m scripts.build_stereo_cache --zip-out data/cache/waveform16k_stereo.zip
+python -m scripts.package_pan_colab
+python -m unittest scripts.test_pan_stage3 -v
+```
+
+Salin `waveform16k_stereo.zip` dan `stage3a_source.zip` dari `data/cache/` ke `MyDrive/wadidaw-pan/`. Jalankan [notebook panning](notebooks/4_train_panning.ipynb) di Colab L4. Notebook memeriksa cache dan kemampuan model mempelajari 32 contoh tetap, membandingkan dua encoder pada validation, mengulang encoder terpilih dengan dua seed tambahan, lalu mengekspor checkpoint dan metrik. Hasil training lokal tersimpan di `outputs/pan/<encoder>/seed_<seed>/`.
+
+Bank `test_curated_pan` berisi 1.500 instruksi berbahasa Indonesia untuk 47 lagu dari artis di luar train dan validation. Kedua mode dievaluasi dengan audio dan instruksi yang sama. Pada Auto-Balance, metrik kebocoran netral membandingkan kontrol dari instruksi gain/EQ dengan kontrol dari prompt kosong pada audio yang sama.
+
 ## Ringkasan Arsitektur
 
 - **Input:** 4 stem audio (`vocals.wav`, `drums.wav`, `bass.wav`, `other.wav`) + prompt teks Bahasa Indonesia (contoh: `"vokal paling menonjol, bass agak mundur, drum seimbang"`).

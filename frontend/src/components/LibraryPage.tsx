@@ -7,6 +7,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { deleteLibraryItem, fetchLibrary } from "../lib/api";
+import { FavoriteButton } from "./FavoriteButton";
 import {
   STEM_META,
   STEM_ORDER,
@@ -18,6 +19,7 @@ interface LibraryPageProps {
   currentUser: UserPublic | null;
   onGoToProfile: () => void;
   onLoadHistoryToStudio: (item: MixHistoryItem) => void;
+  onFavoriteChange: (id: number, favorite: boolean) => Promise<MixHistoryItem>;
 }
 
 function formatDate(ts: number): string {
@@ -37,12 +39,16 @@ export function LibraryPage({
   currentUser,
   onGoToProfile,
   onLoadHistoryToStudio,
+  onFavoriteChange,
 }: LibraryPageProps) {
   const [scope, setScope] = useState<"mine" | "all">("mine");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [items, setItems] = useState<MixHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [savingFavorite, setSavingFavorite] = useState(false);
+  const visibleItems = favoritesOnly ? items.filter((item) => item.is_favorite) : items;
 
   useEffect(() => {
     if (!currentUser) {
@@ -55,7 +61,7 @@ export function LibraryPage({
       setError(null);
       try {
         const effectiveScope = currentUser?.role === "admin" ? scope : "mine";
-        const data = await fetchLibrary(effectiveScope);
+        const data = await fetchLibrary(effectiveScope, favoritesOnly);
         if (!cancelled) setItems(data);
       } catch (err) {
         if (!cancelled) {
@@ -71,7 +77,20 @@ export function LibraryPage({
     return () => {
       cancelled = true;
     };
-  }, [currentUser, scope]);
+  }, [currentUser, scope, favoritesOnly]);
+
+  async function handleFavorite(item: MixHistoryItem) {
+    setSavingFavorite(true);
+    setError(null);
+    try {
+      const updated = await onFavoriteChange(item.id, !item.is_favorite);
+      setItems((prev) => prev.map((entry) => entry.id === updated.id ? updated : entry));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memperbarui Favorites.");
+    } finally {
+      setSavingFavorite(false);
+    }
+  }
 
   async function handleDelete(itemId: number) {
     setDeletingId(itemId);
@@ -95,19 +114,18 @@ export function LibraryPage({
           <Lock className="h-5 w-5" aria-hidden="true" />
         </div>
         <h2 className="mt-4 text-lg font-bold text-[#111626] dark:text-white">
-          Library Tersimpan untuk Pengguna Terdaftar
+          LOCKED
         </h2>
         <p className="mt-2 text-xs leading-relaxed text-[#4b556b] dark:text-blue-100/75">
-          Masuk atau daftar akun di halaman Profile untuk menyimpan setiap riwayat
-          gain staging, prompt Bahasa Indonesia, dan metrik keselamatan sinyal secara
-          otomatis ke database lokal.
+          <span className="block">Sign in untuk membuka fitur LIBRARY.</span>
+          <span className="block">Kamu akan dapat menyimpan riwayat mix dan favorites-mu!</span>
         </p>
         <button
           type="button"
           onClick={onGoToProfile}
           className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-full bg-[#1348d8] px-5 py-2.5 text-xs font-semibold tracking-[0.08em] text-white uppercase shadow-sm transition-colors hover:bg-[#0f3ab3] dark:bg-gradient-to-r dark:from-[#60a5fa] dark:to-[#2563eb] dark:shadow-[0_8px_24px_rgba(59,130,246,0.45)]"
         >
-          <span>Masuk / Daftar di Profile</span>
+          <span>SIGN IN / UP</span>
         </button>
       </section>
     );
@@ -119,36 +137,60 @@ export function LibraryPage({
         <div>
           <h2 className="eyebrow-label">Mix Library</h2>
           <p className="meta-tracked mt-1">
-            {items.length} Riwayat Tersimpan · {currentUser.display_name}
+            {visibleItems.length} {favoritesOnly ? "Favorites" : "Riwayat Tersimpan"} · {currentUser.display_name}
           </p>
         </div>
 
-        {currentUser.role === "admin" && (
-          <div className="inline-flex rounded-full bg-[#0f172a]/7 p-0.5 text-[10px] font-semibold tracking-[0.12em] uppercase dark:border dark:border-white/15 dark:bg-white/8">
-            <button
-              type="button"
-              onClick={() => setScope("mine")}
-              className={`cursor-pointer rounded-full px-3 py-1 transition-colors ${
-                scope === "mine"
-                  ? "bg-white text-[#111626] shadow-xs dark:bg-white/20 dark:text-white"
-                  : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
-              }`}
-            >
-              Mix Saya
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope("all")}
-              className={`cursor-pointer rounded-full px-3 py-1 transition-colors ${
-                scope === "all"
-                  ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_14px_rgba(59,130,246,0.45)]"
-                  : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
-              }`}
-            >
-              Semua Pengguna (Admin)
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={favoritesOnly}
+            disabled={savingFavorite}
+            onClick={() => {
+              setScope("mine");
+              setFavoritesOnly(!favoritesOnly);
+            }}
+            className={`cursor-pointer rounded-full border px-3 py-1 text-[10px] font-semibold tracking-[0.1em] uppercase transition-colors focus-visible:ring-2 focus-visible:ring-pink-400/70 disabled:opacity-60 ${
+              favoritesOnly
+                ? "border-pink-300 bg-pink-100 text-pink-700 dark:border-pink-400/40 dark:bg-pink-400/15 dark:text-pink-300"
+                : "border-[#0f172a]/10 text-[#4b556b] hover:text-pink-600 dark:border-white/15 dark:text-blue-100/75 dark:hover:text-pink-300"
+            }`}
+          >
+            Favorites
+          </button>
+          {currentUser.role === "admin" && (
+            <div className="inline-flex rounded-full bg-[#0f172a]/7 p-0.5 text-[10px] font-semibold tracking-[0.12em] uppercase dark:border dark:border-white/15 dark:bg-white/8">
+              <button
+                type="button"
+                onClick={() => {
+                  setFavoritesOnly(false);
+                  setScope("mine");
+                }}
+                className={`cursor-pointer rounded-full px-3 py-1 transition-colors ${
+                  scope === "mine" && !favoritesOnly
+                    ? "bg-white text-[#111626] shadow-xs dark:bg-white/20 dark:text-white"
+                    : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
+                }`}
+              >
+                Mix Saya
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFavoritesOnly(false);
+                  setScope("all");
+                }}
+                className={`cursor-pointer rounded-full px-3 py-1 transition-colors ${
+                  scope === "all"
+                    ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_14px_rgba(59,130,246,0.45)]"
+                    : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
+                }`}
+              >
+                Semua Pengguna (Admin)
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -162,18 +204,20 @@ export function LibraryPage({
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#1348d8] dark:text-[#93c5fd]" />
           Memuat riwayat mix...
         </div>
-      ) : items.length === 0 ? (
+      ) : visibleItems.length === 0 ? (
         <div className="soft-row rounded-2xl p-8 text-center">
           <p className="text-sm font-semibold text-[#111626] dark:text-white">
-            Belum Ada Riwayat Mix
+            {favoritesOnly ? "Belum Ada Favorites" : "Belum Ada Riwayat Mix"}
           </p>
           <p className="meta-tracked mt-1">
-            Jalankan gain staging di halaman Home untuk menyimpan otomatis ke sini
+            {favoritesOnly
+              ? "Klik ikon hati pada mix untuk menyimpannya ke Favorites"
+              : "Jalankan gain staging di halaman Home untuk menyimpan otomatis ke sini"}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <article
               key={item.id}
               className="soft-row rounded-2xl p-4 transition-colors hover:border-[#1348d8]/35 dark:hover:border-[#93c5fd]/40"
@@ -208,6 +252,13 @@ export function LibraryPage({
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  {item.user_id === currentUser.id && (
+                    <FavoriteButton
+                      favorite={item.is_favorite}
+                      disabled={savingFavorite || deletingId === item.id}
+                      onToggle={() => void handleFavorite(item)}
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={() => onLoadHistoryToStudio(item)}

@@ -6,23 +6,30 @@ import {
   Check,
   ChevronDown,
   Disc3,
+  Download,
   Drum,
+  Expand,
   Guitar,
   Headphones,
+  Leaf,
   Loader2,
   Mic2,
+  MoveHorizontal,
   Music2,
   Plus,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
+  Wind,
   X,
 } from "lucide-react";
 import {
   STEM_META,
   STEM_ORDER,
-  type MixResponse,
   type ModelInfo,
+  type SeparationJob,
+  type SourceMode,
   type StemKey,
 } from "../types/api";
 
@@ -32,16 +39,25 @@ interface PromptComposerProps {
   models: ModelInfo[];
   selectedModelId: string;
   onSelectModel: (modelId: string) => void;
-  sourceMode: "upload" | "demo";
-  onSourceModeChange: (mode: "upload" | "demo") => void;
-  stems: Partial<Record<StemKey, File>>;
+  sourceMode: SourceMode;
+  mixSourceMode: Exclude<SourceMode, "song">;
+  onSourceModeChange: (mode: SourceMode) => void;
+  songFile: File | null;
+  onSongChange: (file: File | null) => void;
+  onSeparateSong: () => void;
+  separationAvailable: boolean;
+  separationStatus?: SeparationJob["status"];
+  separatedId?: string;
+  separatedSizes?: Partial<Record<StemKey, number>>;
+  separationBusy: boolean;
+  separationError: string | null;
+  stems: Partial<Record<StemKey, File | null>>;
   onStemChange: (stem: StemKey, file: File | null) => void;
   onBatchDrop: (files: FileList | File[]) => void;
   onClearAllStems: () => void;
   demoSongs: string[];
   selectedDemoSong: string;
   onSelectDemoSong: (song: string) => void;
-  mixResult: MixResponse | null;
   isSubmitting: boolean;
   canSubmit: boolean;
   onSubmit: () => void;
@@ -60,6 +76,11 @@ const STEM_ICONS: Record<StemKey, typeof Mic2> = {
   other: Guitar,
 };
 
+const SOURCE_MODES = [
+  { label: "Mix", split: false },
+  { label: "Split", split: true },
+] as const;
+
 const PRESET_STYLE_META: Array<{
   Icon: typeof Mic2;
   tag: string;
@@ -71,6 +92,11 @@ const PRESET_STYLE_META: Array<{
   { Icon: SlidersHorizontal, tag: "Natural Balance" },
   { Icon: AudioWaveform, tag: "Deep Low-End" },
   { Icon: Music2, tag: "Live Stage" },
+  { Icon: Leaf, tag: "Acoustic Focus" },
+  { Icon: Sparkles, tag: "Vocal Clarity" },
+  { Icon: MoveHorizontal, tag: "Split Stage" },
+  { Icon: Expand, tag: "Wide Guitars" },
+  { Icon: Wind, tag: "Soft & Wide" },
 ];
 
 function modelSubtitle(m: ModelInfo): string | null {
@@ -92,8 +118,18 @@ function isAudioFile(file: File): boolean {
 }
 
 function formatCompactSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function audioFileFormat(file: File): string {
+  const extension = /\.(wav|flac|ogg|aiff?)$/i.exec(file.name)?.[1];
+  const audioType = /^audio\/(?:x-)?(wave|wav|flac|ogg|aiff?)$/i.exec(file.type)?.[1];
+  const format = (extension ?? audioType)?.toUpperCase();
+  if (format === "WAVE") return "WAV";
+  if (format === "AIF") return "AIFF";
+  return format ?? "Audio";
 }
 
 export function PromptComposer({
@@ -103,7 +139,17 @@ export function PromptComposer({
   selectedModelId,
   onSelectModel,
   sourceMode,
+  mixSourceMode,
   onSourceModeChange,
+  songFile,
+  onSongChange,
+  onSeparateSong,
+  separationAvailable,
+  separationStatus,
+  separatedId,
+  separatedSizes,
+  separationBusy,
+  separationError,
   stems,
   onStemChange,
   onBatchDrop,
@@ -111,7 +157,6 @@ export function PromptComposer({
   demoSongs,
   selectedDemoSong,
   onSelectDemoSong,
-  mixResult,
   isSubmitting,
   canSubmit,
   onSubmit,
@@ -124,11 +169,23 @@ export function PromptComposer({
   const modelPopoverRef = useRef<HTMLDivElement | null>(null);
   const attachPopoverRef = useRef<HTMLDivElement | null>(null);
   const batchInputRef = useRef<HTMLInputElement | null>(null);
+  const songInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef(0);
 
   const selectedModel =
     models.find((m) => m.id === selectedModelId) ?? models[0];
-  const loadedCount = STEM_ORDER.filter((s) => Boolean(stems[s])).length;
+  const isSplitMode = sourceMode === "song";
+  const activeSeparationId = mixSourceMode === "separated" ? separatedId : undefined;
+  const loadedCount = STEM_ORDER.filter((stem) => stems[stem] || (activeSeparationId && stems[stem] === undefined)).length;
+  const separationReady = separationStatus === "ready";
+  const songPickerDisabled = !separationAvailable || separationBusy || isSubmitting;
+  const canClearSource = isSplitMode ? Boolean(songFile) : mixSourceMode !== "demo" && loadedCount > 0;
+  const separationMessage = !separationAvailable
+    ? "Pemisahan lagu belum tersedia di server."
+    : separationError ?? (separationStatus === "queued" ? "Menunggu giliran…"
+      : separationStatus === "processing" ? "Memisahkan vokal, drum, bass, dan pengiring…"
+      : separationReady ? "Vokal, drum, bass, dan pengiring siap di-mix."
+      : separationBusy ? "Mengunggah lagu…" : null);
 
   useEffect(() => {
     if (!modelMenuOpen && !attachMenuOpen) return;
@@ -193,6 +250,10 @@ export function PromptComposer({
     setDraggingStem(null);
     const dropped = Array.from(e.dataTransfer.files).filter(isAudioFile);
     if (dropped.length === 0) return;
+    if (isSplitMode) {
+      if (dropped.length === 1 && !songPickerDisabled) onSongChange(dropped[0]);
+      return;
+    }
     if (sourceMode !== "upload") onSourceModeChange("upload");
     onBatchDrop(dropped);
   }
@@ -205,8 +266,8 @@ export function PromptComposer({
     setDraggingStem(null);
     const dropped = Array.from(e.dataTransfer.files).filter(isAudioFile);
     if (dropped.length === 0) return;
-    if (sourceMode !== "upload") onSourceModeChange("upload");
     if (dropped.length > 1) {
+      if (sourceMode !== "upload") onSourceModeChange("upload");
       onBatchDrop(dropped);
     } else {
       onStemChange(stemKey, dropped[0]);
@@ -242,174 +303,264 @@ export function PromptComposer({
       {/* Minimal card header */}
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="eyebrow-label">Instruksi Mixing</h2>
-        <span className="meta-tracked">
-          {sourceMode === "demo" ? "Demo" : `${loadedCount}/4 Stem`}
-        </span>
+        {!isSplitMode && sourceMode !== "demo" && (
+          <span className="meta-tracked" aria-live="polite">{loadedCount}/4 Stem</span>
+        )}
+      </div>
+
+      <div role="group" aria-label="Mode Studio" data-mode={isSplitMode ? "split" : "mix"} className="mb-3 inline-flex max-w-full rounded-full border border-slate-900/8 bg-slate-900/5 p-[3px] dark:border-white/12 dark:bg-white/6">
+        <div className="relative grid grid-cols-2">
+          <span
+            aria-hidden="true"
+            className="studio-mode-indicator pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full bg-slate-300/75 shadow-sm dark:bg-white/20"
+          />
+          {SOURCE_MODES.map(({ label, split }) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={split === isSplitMode}
+              onClick={() => {
+                if (split === isSplitMode) return;
+                onSourceModeChange(split ? "song" : mixSourceMode);
+              }}
+              className={`relative cursor-pointer rounded-full px-3.5 py-1 text-[11px] font-semibold transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-blue-500 ${split === isSplitMode
+                ? "text-[#111626] dark:text-white"
+                : "text-[#59647d] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Unified ChatGPT-style prompt & attachment box */}
       <div
-        className={`soft-row rounded-[24px] px-4 pt-3.5 pb-2.5 transition-all duration-200 focus-within:border-[#1348d8]/40 dark:focus-within:border-[#93c5fd]/50 ${
+        className={`soft-row rounded-[24px] px-4 pt-2.5 pb-2.5 transition-all duration-200 focus-within:border-[#1348d8]/40 dark:focus-within:border-[#93c5fd]/50 ${
           isDraggingOver ? "border-[#1348d8] bg-white/80 dark:border-[#60a5fa] dark:bg-[#3b82f6]/18" : ""
         }`}
       >
-        {/* Uniform tactile stem upload boxes */}
-        {sourceMode === "upload" ? (
-          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {STEM_ORDER.map((stemKey) => {
-              const meta = STEM_META[stemKey];
-              const StemIcon = STEM_ICONS[stemKey];
-              const file = stems[stemKey];
-              const isRowDrag = draggingStem === stemKey;
-              const measuredDb = mixResult?.loudness_measured_db[stemKey];
+        <div className="relative mb-2 h-[112px] sm:h-[68px]">
+          <div className="studio-source-pane studio-source-mix" inert={isSplitMode}>
+            {mixSourceMode !== "demo" ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {STEM_ORDER.map((stemKey) => {
+                  const meta = STEM_META[stemKey];
+                  const StemIcon = STEM_ICONS[stemKey];
+                  const file = stems[stemKey];
+                  const downloadId = file === undefined ? activeSeparationId : undefined;
+                  const isRowDrag = draggingStem === stemKey;
 
-              if (file) {
-                return (
-                  <div
-                    key={stemKey}
-                    onDragEnter={(e) => {
-                      e.preventDefault();
-                      if (e.dataTransfer.types.includes("Files")) {
-                        setDraggingStem(stemKey);
-                      }
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "copy";
-                    }}
-                    onDragLeave={() =>
-                      setDraggingStem((p) => (p === stemKey ? null : p))
-                    }
-                    onDrop={(e) => handleSingleStemDrop(e, stemKey)}
-                    title={`${meta.label}: ${file.name} (${formatCompactSize(file.size)})`}
-                    className={`group flex h-[52px] min-w-0 items-center justify-between gap-1.5 rounded-2xl border px-2.5 transition-all duration-200 ${
-                      isRowDrag
-                        ? "border-[#1348d8] bg-[#e3ecff] dark:border-[#93c5fd] dark:bg-[#3b82f6]/25"
-                        : "border-[#1348d8]/25 bg-white/80 shadow-[0_4px_12px_rgba(19,72,216,0.1)] dark:border-[#93c5fd]/35 dark:bg-white/10 dark:shadow-[0_6px_16px_rgba(37,99,235,0.22)]"
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white shadow-[0_3px_8px_rgba(19,72,216,0.3)] dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb] dark:shadow-[0_3px_10px_rgba(59,130,246,0.45)]">
-                        <StemIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  if (file || downloadId) {
+                    const filename = file?.name ?? `${stemKey}.wav`;
+                    const bytes = file?.size ?? separatedSizes?.[stemKey];
+                    const fileFormat = file ? audioFileFormat(file) : "WAV";
+                    const sizeLabel = bytes === undefined ? null : formatCompactSize(bytes);
+                    const details = sizeLabel ? `${fileFormat} · ${sizeLabel}` : fileFormat;
+                    return (
+                      <div
+                        key={stemKey}
+                        onDragEnter={(e) => {
+                          e.preventDefault();
+                          if (e.dataTransfer.types.includes("Files")) {
+                            setDraggingStem(stemKey);
+                          }
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "copy";
+                        }}
+                        onDragLeave={() =>
+                          setDraggingStem((p) => (p === stemKey ? null : p))
+                        }
+                        onDrop={(e) => handleSingleStemDrop(e, stemKey)}
+                        title={`${meta.label}: ${filename} (${details})`}
+                        className={`group flex h-[52px] min-w-0 items-center justify-between gap-1 rounded-2xl border px-2 transition-all duration-200 sm:px-2.5 ${
+                          isRowDrag
+                            ? "border-[#1348d8] bg-[#e3ecff] dark:border-[#93c5fd] dark:bg-[#3b82f6]/25"
+                            : "border-[#1348d8]/25 bg-white/80 shadow-[0_4px_12px_rgba(19,72,216,0.1)] dark:border-[#93c5fd]/35 dark:bg-white/10 dark:shadow-[0_6px_16px_rgba(37,99,235,0.22)]"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white shadow-[0_3px_8px_rgba(19,72,216,0.3)] max-[360px]:hidden sm:h-7 sm:w-7 dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb] dark:shadow-[0_3px_10px_rgba(59,130,246,0.45)]">
+                            <StemIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-[11.5px] leading-tight font-semibold text-[#111626] dark:text-white">
+                              {meta.label}
+                            </p>
+                            <p className="font-mono-num mt-0.5 flex flex-wrap gap-x-1.5 text-[9.5px] leading-3 text-[#4b556b] dark:text-blue-100/75">
+                              <span>{fileFormat}</span>
+                              {sizeLabel && <span className="whitespace-nowrap">{sizeLabel}</span>}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {downloadId && (
+                            <a
+                              href={`/api/separations/${encodeURIComponent(downloadId)}/stems/${stemKey}`}
+                              download={filename}
+                              aria-label={`Unduh ${meta.label}`}
+                              title={`Unduh ${filename}`}
+                              className="flex h-6 w-5 shrink-0 items-center justify-center rounded-full text-[#1348d8] transition-colors hover:bg-[#1348d8]/12 sm:w-6 dark:text-[#93c5fd] dark:hover:bg-white/15"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onStemChange(stemKey, null)}
+                            aria-label={`Hapus ${meta.label}`}
+                            title={`Hapus ${meta.label}`}
+                            className="flex h-6 w-5 cursor-pointer items-center justify-center rounded-full text-[#59647d] transition-colors hover:bg-[#0f172a]/8 hover:text-[#111626] sm:w-6 dark:text-blue-100/65 dark:hover:bg-white/15 dark:hover:text-white"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-[11.5px] leading-tight font-semibold text-[#111626] dark:text-white">
-                          {meta.label}
-                        </p>
-                        <p className="font-mono-num mt-0.5 truncate text-[9.5px] leading-tight text-[#4b556b] dark:text-blue-100/75">
-                          {measuredDb !== undefined
-                            ? `${measuredDb.toFixed(1)} dB`
-                            : formatCompactSize(file.size)}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onStemChange(stemKey, null)}
-                      aria-label={`Hapus ${meta.label}`}
-                      className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#59647d] transition-colors hover:bg-[#0f172a]/8 hover:text-[#111626] dark:text-blue-100/65 dark:hover:bg-white/15 dark:hover:text-white"
-                    >
-                      <X className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              }
-
-              return (
-                <label
-                  key={stemKey}
-                  onDragEnter={(e) => {
-                    e.preventDefault();
-                    if (e.dataTransfer.types.includes("Files")) {
-                      setDraggingStem(stemKey);
-                    }
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "copy";
-                  }}
-                  onDragLeave={() =>
-                    setDraggingStem((p) => (p === stemKey ? null : p))
+                    );
                   }
-                  onDrop={(e) => handleSingleStemDrop(e, stemKey)}
-                  className={`group flex h-[52px] min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-2xl border border-dashed px-2.5 transition-all duration-200 active:scale-[0.98] ${
-                    isRowDrag
-                      ? "border-[#1348d8] bg-[#eef3fd] text-[#1348d8] dark:border-[#93c5fd] dark:bg-[#3b82f6]/22 dark:text-white"
-                      : "border-[#0f172a]/16 bg-white/45 text-[#434d63] hover:border-[#1348d8]/50 hover:bg-white/75 dark:border-white/22 dark:bg-white/5 dark:text-blue-100/80 dark:hover:border-[#93c5fd]/55 dark:hover:bg-white/10"
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <div
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition-colors duration-200 ${
+
+                  return (
+                    <label
+                      key={stemKey}
+                      onDragEnter={(e) => {
+                        e.preventDefault();
+                        if (e.dataTransfer.types.includes("Files")) {
+                          setDraggingStem(stemKey);
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "copy";
+                      }}
+                      onDragLeave={() =>
+                        setDraggingStem((p) => (p === stemKey ? null : p))
+                      }
+                      onDrop={(e) => handleSingleStemDrop(e, stemKey)}
+                      className={`group flex h-[52px] min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-2xl border border-dashed px-2.5 transition-all duration-200 active:scale-[0.98] ${
                         isRowDrag
-                          ? "bg-[#1348d8] text-white dark:bg-[#3b82f6]"
-                          : "bg-[#0f172a]/7 text-[#4b556b] group-hover:bg-[#1348d8]/12 group-hover:text-[#1348d8] dark:bg-white/10 dark:text-blue-100/75 dark:group-hover:bg-[#3b82f6]/30 dark:group-hover:text-white"
+                          ? "border-[#1348d8] bg-[#eef3fd] text-[#1348d8] dark:border-[#93c5fd] dark:bg-[#3b82f6]/22 dark:text-white"
+                          : "border-[#0f172a]/16 bg-white/45 text-[#434d63] hover:border-[#1348d8]/50 hover:bg-white/75 dark:border-white/22 dark:bg-white/5 dark:text-blue-100/80 dark:hover:border-[#93c5fd]/55 dark:hover:bg-white/10"
                       }`}
                     >
-                      <StemIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-[11.5px] leading-tight font-semibold text-[#1c2336] group-hover:text-[#111626] dark:text-white/90 dark:group-hover:text-white">
-                        {meta.label}
-                      </p>
-                      <p className="mt-0.5 truncate text-[9.5px] leading-tight text-[#59647d] dark:text-blue-200/55">
-                        {isRowDrag ? "Lepas" : "Pilih file"}
-                      </p>
-                    </div>
-                  </div>
-                  <Plus
-                    className="h-3.5 w-3.5 shrink-0 text-[#59647d] transition-colors group-hover:text-[#1348d8] dark:text-blue-200/55 dark:group-hover:text-[#93c5fd]"
-                    aria-hidden="true"
-                  />
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition-colors duration-200 ${
+                            isRowDrag
+                              ? "bg-[#1348d8] text-white dark:bg-[#3b82f6]"
+                              : "bg-[#0f172a]/7 text-[#4b556b] group-hover:bg-[#1348d8]/12 group-hover:text-[#1348d8] dark:bg-white/10 dark:text-blue-100/75 dark:group-hover:bg-[#3b82f6]/30 dark:group-hover:text-white"
+                          }`}
+                        >
+                          <StemIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-[11.5px] leading-tight font-semibold text-[#1c2336] group-hover:text-[#111626] dark:text-white/90 dark:group-hover:text-white">
+                            {meta.label}
+                          </p>
+                          <p className="mt-0.5 truncate text-[9.5px] leading-tight text-[#59647d] dark:text-blue-200/55">
+                            {isRowDrag ? "Lepas" : "Pilih file"}
+                          </p>
+                        </div>
+                      </div>
+                      <Plus
+                        className="h-3.5 w-3.5 shrink-0 text-[#59647d] transition-colors group-hover:text-[#1348d8] dark:text-blue-200/55 dark:group-hover:text-[#93c5fd]"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="file"
+                        accept=".wav,.flac,.ogg,.aiff,.aif,audio/*"
+                        aria-label={`Upload ${meta.label}`}
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] ?? null;
+                          if (f) onStemChange(stemKey, f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex h-[52px] items-center gap-2.5 rounded-2xl border border-[#0f172a]/10 bg-white/60 px-3 dark:border-white/15 dark:bg-white/8">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white shadow-[0_3px_8px_rgba(19,72,216,0.3)] dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb]">
+                  <Disc3 className="h-3.5 w-3.5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <label htmlFor="composer-demo-select" className="sr-only">
+                    Pilih lagu demo
+                  </label>
+                  <select
+                    id="composer-demo-select"
+                    value={selectedDemoSong}
+                    onChange={(e) => onSelectDemoSong(e.target.value)}
+                    className="w-full cursor-pointer truncate bg-transparent text-[12.5px] font-semibold text-[#111626] focus:outline-none dark:text-white"
+                  >
+                    {demoSongs.map((song) => (
+                      <option key={song} value={song}>
+                        {song}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span className="hidden shrink-0 rounded-full bg-[#0f172a]/8 px-2 py-0.5 font-mono-num text-[9.5px] font-semibold text-[#434d63] uppercase dark:border dark:border-white/15 dark:bg-white/10 dark:text-blue-100/80 sm:inline-block">
+                  4 Stem
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="studio-source-pane studio-source-split" inert={!isSplitMode}>
+            <div className="flex min-h-[52px] flex-1 flex-col justify-center rounded-2xl border border-[#0f172a]/10 bg-white/60 px-2.5 py-2 sm:flex-none dark:border-white/15 dark:bg-white/8">
+              <div className="flex items-center gap-2.5">
+                <label className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg focus-within:ring-2 focus-within:ring-blue-500 ${songPickerDisabled ? "opacity-70" : "cursor-pointer"}`}>
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white dark:bg-[#2563eb]">
+                    <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0">
+                    <span title={songFile?.name} className="block truncate text-[12.5px] font-semibold text-[#111626] dark:text-white">
+                      {songFile?.name ?? "Pilih satu lagu"}
+                    </span>
+                    <span className="block text-[10px] text-[#59647d] dark:text-blue-100/65">
+                      {songFile
+                        ? `${audioFileFormat(songFile)} · ${formatCompactSize(songFile.size)}`
+                        : "WAV atau FLAC"}
+                    </span>
+                  </span>
                   <input
+                    ref={songInputRef}
                     type="file"
-                    accept=".wav,.flac,.ogg,.aiff,.aif,audio/*"
-                    aria-label={`Upload ${meta.label}`}
-                    className="hidden"
+                    accept=".wav,.flac,audio/wav,audio/flac"
+                    aria-label="Pilih file lagu"
+                    disabled={songPickerDisabled}
+                    className="sr-only"
                     onChange={(e) => {
-                      const f = e.target.files?.[0] ?? null;
-                      if (f) onStemChange(stemKey, f);
-                      e.target.value = "";
+                      const file = e.currentTarget.files?.[0];
+                      if (file) onSongChange(file);
+                      e.currentTarget.value = "";
                     }}
                   />
                 </label>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="mb-3 flex h-[52px] items-center gap-2.5 rounded-2xl border border-[#0f172a]/10 bg-white/60 px-3 dark:border-white/15 dark:bg-white/8">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white shadow-[0_3px_8px_rgba(19,72,216,0.3)] dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb]">
-              <Disc3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <button
+                  type="button"
+                  disabled={!songFile || songPickerDisabled || separationReady}
+                  onClick={onSeparateSong}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#1348d8] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0f3ab3] disabled:cursor-default disabled:opacity-55 dark:bg-[#2563eb]"
+                >
+                  {separationBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {separationReady ? "Stem Siap" : "Pisahkan Stem"}
+                </button>
+              </div>
+              {separationMessage && (
+                <p role="status" className={`mt-1 line-clamp-2 text-[11px] leading-3.5 sm:truncate ${
+                  separationError && !separationBusy ? "text-red-700 dark:text-red-300" : "text-[#59647d] dark:text-blue-100/75"
+                }`}>
+                  {separationMessage}
+                </p>
+              )}
             </div>
-            <div className="min-w-0 flex-1">
-              <label htmlFor="composer-demo-select" className="sr-only">
-                Pilih lagu demo
-              </label>
-              <select
-                id="composer-demo-select"
-                value={selectedDemoSong}
-                onChange={(e) => onSelectDemoSong(e.target.value)}
-                className="w-full cursor-pointer truncate bg-transparent text-[12.5px] font-semibold text-[#111626] focus:outline-none dark:text-white"
-              >
-                {demoSongs.map((song) => (
-                  <option key={song} value={song}>
-                    {song}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <span className="hidden shrink-0 rounded-full bg-[#0f172a]/8 px-2 py-0.5 font-mono-num text-[9.5px] font-semibold text-[#434d63] uppercase dark:border dark:border-white/15 dark:bg-white/10 dark:text-blue-100/80 sm:inline-block">
-              4 Stem
-            </span>
           </div>
-        )}
-
-        {/* Drag feedback banner */}
-        {isDraggingOver && (
-          <div className="mb-2.5 rounded-xl border border-dashed border-[#1348d8] bg-[#eef3fd] px-3 py-1.5 text-center text-[11px] font-semibold text-[#1348d8] dark:border-[#93c5fd] dark:bg-[#3b82f6]/20 dark:text-white">
-            Lepaskan berkas stem di sini
-          </div>
-        )}
+        </div>
 
         {/* Prompt textarea */}
         <label htmlFor="mixing-prompt" className="sr-only">
@@ -417,7 +568,7 @@ export function PromptComposer({
         </label>
         <textarea
           id="mixing-prompt"
-          rows={2}
+          rows={3}
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
           onKeyDown={(e) => {
@@ -432,7 +583,7 @@ export function PromptComposer({
             }
           }}
           placeholder="Deskripsikan keseimbangan mix yang diinginkan..."
-          className="w-full resize-none bg-transparent text-[14px] leading-relaxed font-medium text-[#111626] placeholder:text-[#6b758c] focus:outline-none dark:text-white dark:placeholder:text-blue-200/45"
+          className="block h-[60px] w-full resize-none bg-transparent text-[14px] leading-relaxed font-medium text-[#111626] placeholder:text-[#6b758c] focus:outline-none dark:text-white dark:placeholder:text-blue-200/45"
         />
 
         {/* Minimal ChatGPT-style footer: [+] ... [Model v] [↑] */}
@@ -447,7 +598,7 @@ export function PromptComposer({
               }}
               aria-haspopup="menu"
               aria-expanded={attachMenuOpen}
-              aria-label="Menu lampiran stem"
+              aria-label="Menu lampiran audio"
               className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-all duration-150 active:scale-95 ${
                 attachMenuOpen
                   ? "bg-[#0f172a]/12 text-[#111626] dark:bg-white/18 dark:text-white"
@@ -470,11 +621,12 @@ export function PromptComposer({
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={isSplitMode && songPickerDisabled}
                   onClick={() => {
                     setAttachMenuOpen(false);
-                    batchInputRef.current?.click();
+                    (isSplitMode ? songInputRef : batchInputRef).current?.click();
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] dark:text-white dark:hover:bg-white/12"
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] disabled:cursor-default disabled:opacity-45 dark:text-white dark:hover:bg-white/12"
                 >
                   <Upload className="h-4 w-4 text-[#1348d8] dark:text-[#93c5fd]" aria-hidden="true" />
                   <span>Upload</span>
@@ -485,26 +637,28 @@ export function PromptComposer({
                     role="menuitem"
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      onSourceModeChange(sourceMode === "demo" ? "upload" : "demo");
+                      onSourceModeChange("demo");
                     }}
                     className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] dark:text-white dark:hover:bg-white/12"
                   >
                     <Disc3 className="h-4 w-4 text-[#1348d8] dark:text-[#93c5fd]" aria-hidden="true" />
-                    <span>{sourceMode === "demo" ? "Upload Stem" : "Lagu Demo"}</span>
+                    <span>Demo</span>
                   </button>
                 )}
-                {sourceMode === "upload" && loadedCount > 0 && (
+                {canClearSource && (
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={isSplitMode && (separationBusy || isSubmitting)}
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      onClearAllStems();
+                      if (isSplitMode) onSongChange(null);
+                      else onClearAllStems();
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-red-700 transition-colors hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/20"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-red-700 transition-colors hover:bg-red-50 disabled:cursor-default disabled:opacity-45 dark:text-red-300 dark:hover:bg-red-500/20"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Hapus Semua</span>
+                    <span>{isSplitMode ? "Hapus" : "Hapus Semua"}</span>
                   </button>
                 )}
               </div>

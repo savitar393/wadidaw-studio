@@ -1,12 +1,26 @@
-import { useState } from "react";
-import { AudioLines, Clock, Gauge, Plus, X } from "lucide-react";
-import type { AnalysisMode, ManualInterval } from "../types/api";
+import { useEffect, useRef, useState } from "react";
+import { AudioLines, Check, ChevronDown, Clock, Gauge, MoveHorizontal, Plus, SlidersHorizontal, X } from "lucide-react";
+import { PAN_MODE_LABELS, type AnalysisMode, type ManualInterval, type ModelInfo, type PanMode } from "../types/api";
 
 interface SoundSettingsCardProps {
   enableLimiter: boolean;
   onEnableLimiterChange: (enabled: boolean) => void;
   targetPeakDbfs: number;
   onTargetPeakDbfsChange: (db: number) => void;
+  enableEq: boolean;
+  onEnableEqChange: (enabled: boolean) => void;
+  eqModels: ModelInfo[];
+  selectedEqModelId: string;
+  onSelectEqModel: (id: string) => void;
+  eqAutoToneGamma: number;
+  onEqAutoToneGammaChange: (gamma: number) => void;
+  enablePan: boolean;
+  onEnablePanChange: (enabled: boolean) => void;
+  panModels: ModelInfo[];
+  panModelId: string;
+  onPanModelChange: (id: string) => void;
+  panMode: PanMode;
+  onPanModeChange: (mode: PanMode) => void;
   analysisMode: AnalysisMode;
   onAnalysisModeChange: (mode: AnalysisMode) => void;
   manualIntervals: ManualInterval[];
@@ -50,6 +64,14 @@ function formatSec(sec: number): string {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${r.toString().padStart(2, "0")}`;
+}
+
+function settingPillClass(selected: boolean): string {
+  return `cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1348d8] disabled:cursor-not-allowed ${
+    selected
+      ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+      : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
+  }`;
 }
 
 function estimateWindowCount(spanSec: number): number {
@@ -106,6 +128,20 @@ export function SoundSettingsCard({
   onEnableLimiterChange,
   targetPeakDbfs,
   onTargetPeakDbfsChange,
+  enableEq,
+  onEnableEqChange,
+  eqModels,
+  selectedEqModelId,
+  onSelectEqModel,
+  eqAutoToneGamma,
+  onEqAutoToneGammaChange,
+  enablePan,
+  onEnablePanChange,
+  panModels,
+  panModelId,
+  onPanModelChange,
+  panMode,
+  onPanModeChange,
   analysisMode,
   onAnalysisModeChange,
   manualIntervals,
@@ -117,6 +153,59 @@ export function SoundSettingsCard({
   const [selectedSegId, setSelectedSegId] = useState<string>(
     manualIntervals[0]?.id ?? "seg-1"
   );
+  const [eqMenuOpen, setEqMenuOpen] = useState(false);
+  const [manualEditorOpen, setManualEditorOpen] = useState(false);
+  const eqMenuRef = useRef<HTMLDivElement | null>(null);
+  const manualEditorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!enableEq && eqMenuOpen) {
+      setEqMenuOpen(false);
+    }
+  }, [enableEq, eqMenuOpen]);
+
+  useEffect(() => {
+    if (analysisMode !== "manual" && manualEditorOpen) {
+      setManualEditorOpen(false);
+    }
+  }, [analysisMode, manualEditorOpen]);
+
+  useEffect(() => {
+    if (!eqMenuOpen && !manualEditorOpen) return;
+    function onDocClick(e: MouseEvent) {
+      const target = e.target as Node;
+      if (eqMenuOpen && eqMenuRef.current && !eqMenuRef.current.contains(target)) {
+        setEqMenuOpen(false);
+      }
+      if (
+        manualEditorOpen &&
+        manualEditorRef.current &&
+        !manualEditorRef.current.contains(target)
+      ) {
+        setManualEditorOpen(false);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setEqMenuOpen(false);
+        setManualEditorOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [eqMenuOpen, manualEditorOpen]);
+
+  const activeEqModel =
+    eqModels.find((m) => m.id === selectedEqModelId) ?? eqModels[0] ?? null;
+  const activeEqShortName = activeEqModel
+    ? activeEqModel.label.replace(" + IndoBERT", "")
+    : "Spectral-CNN";
+  const panOptions = panModels.length ? panModels : [{ id: "dsp", label: "DSP" }];
+  const panModelLabel = panOptions.find((model) => model.id === panModelId)?.label ?? "DSP";
 
   const isFullDuration = maxRenderDurationSec === null;
   const safeMax = Math.max(8, Math.round(trackDurationSec));
@@ -209,34 +298,231 @@ export function SoundSettingsCard({
             />
           </div>
 
-          {enableLimiter && (
-            <div className="mt-3 flex items-center justify-between border-t border-[#0f172a]/8 pt-2.5 dark:border-white/12">
-              <span className="meta-tracked">Target Ceiling</span>
+          <div
+            aria-disabled={!enableLimiter}
+            className={`mt-3 flex items-center justify-between border-t border-[#0f172a]/8 pt-2.5 transition-opacity duration-200 dark:border-white/12 ${
+              enableLimiter ? "opacity-100" : "pointer-events-none select-none opacity-40"
+            }`}
+          >
+            <span className="meta-tracked">Target Ceiling</span>
+            <div className="flex gap-1">
+              {[-0.5, -1.0, -1.5, -2.0].map((val) => {
+                const active = Math.abs(targetPeakDbfs - val) < 0.05;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    disabled={!enableLimiter}
+                    onClick={() => onTargetPeakDbfsChange(val)}
+                    className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 font-mono-num text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                      active
+                        ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                        : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
+                    }`}
+                  >
+                    {val.toFixed(1)} dB
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Text-Guided 3-Band EQ (Stage 2) */}
+        <div className="soft-row rounded-2xl px-4 py-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1348d8]/10 text-[#1348d8] dark:border dark:border-white/15 dark:bg-white/10 dark:text-[#93c5fd]">
+                <SlidersHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-semibold text-[#111626] dark:text-white">
+                  3-Band EQ
+                </p>
+                <p className="meta-tracked mt-0.5 truncate">
+                  {enableEq
+                    ? `${eqAutoToneGamma > 0.01 ? "Auto-Tone + Prompt" : "Prompt-Only"} · ${activeEqShortName}`
+                    : "Bypass · Gain Staging Saja"}
+                </p>
+              </div>
+            </div>
+            <CobaltToggle
+              checked={enableEq}
+              onChange={onEnableEqChange}
+              label="Aktifkan Text-Guided 3-Band EQ"
+            />
+          </div>
+
+          <div
+            aria-disabled={!enableEq}
+            className={`mt-3 space-y-2.5 border-t border-[#0f172a]/8 pt-2.5 transition-opacity duration-200 dark:border-white/12 ${
+              enableEq ? "opacity-100" : "pointer-events-none select-none opacity-40"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="meta-tracked">Mode EQ</span>
               <div className="flex gap-1">
-                {[-0.5, -1.0, -1.5, -2.0].map((val) => {
-                  const active = Math.abs(targetPeakDbfs - val) < 0.05;
+                {(
+                  [
+                    [0.4, "Auto-Tone"],
+                    [0.0, "Prompt-Only"],
+                  ] as const
+                ).map(([gammaVal, label]) => {
+                  const active = Math.abs(eqAutoToneGamma - gammaVal) < 0.05;
                   return (
                     <button
-                      key={val}
+                      key={label}
                       type="button"
-                      onClick={() => onTargetPeakDbfsChange(val)}
-                      className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 font-mono-num text-[11px] font-medium transition-colors ${
+                      disabled={!enableEq}
+                      onClick={() => onEqAutoToneGammaChange(gammaVal)}
+                      className={`cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
                         active
                           ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
                           : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
                       }`}
                     >
-                      {val.toFixed(1)} dB
+                      {label}
                     </button>
                   );
                 })}
               </div>
             </div>
-          )}
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="meta-tracked">Model EQ</span>
+              <div ref={eqMenuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={!enableEq}
+                  onClick={() => setEqMenuOpen((prev) => !prev)}
+                  aria-expanded={eqMenuOpen}
+                  aria-haspopup="listbox"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#0f172a]/7 px-2.5 py-1 text-[11px] font-semibold text-[#111626] transition-colors hover:bg-[#0f172a]/12 disabled:cursor-not-allowed dark:bg-white/10 dark:text-white dark:hover:bg-white/18"
+                >
+                  <span className="max-w-[165px] truncate">
+                    {activeEqModel?.label ?? "Spectral-CNN + IndoBERT"}
+                  </span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                      eqMenuOpen ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {enableEq && eqMenuOpen && eqModels.length > 0 && (
+                  <div
+                    role="listbox"
+                    aria-label="Pilih model 3-Band EQ"
+                    className="glass-popover animate-page-enter absolute right-0 bottom-full z-40 mb-2 w-60 rounded-2xl p-1.5"
+                  >
+                    <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold tracking-[0.14em] text-[#59647d] uppercase dark:text-blue-200/65">
+                      Model 3-Band EQ
+                    </p>
+                    <div className="space-y-0.5">
+                      {eqModels.map((m) => {
+                        const selected = m.id === (activeEqModel?.id ?? selectedEqModelId);
+                        const isBest = m.is_default && m.kind === "eq_probe";
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => {
+                              onSelectEqModel(m.id);
+                              setEqMenuOpen(false);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                              selected
+                                ? "bg-[#1348d8]/10 text-[#1348d8] dark:bg-[#3b82f6]/25 dark:text-white"
+                                : "text-[#111626] hover:bg-[#0f172a]/6 dark:text-blue-50 dark:hover:bg-white/10"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-[12px] font-semibold">{m.label}</p>
+                              {isBest && (
+                                <p className="text-[10px] font-medium text-[#59647d] dark:text-blue-200/70">
+                                  Current Best EQ Model
+                                </p>
+                              )}
+                            </div>
+                            {selected && (
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0 text-[#1348d8] dark:text-[#93c5fd]"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Row 2: Analysis Window Mode (Auto, Full Sliding AST, Manual Multi-Segment) */}
         <div className="soft-row rounded-2xl px-4 py-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1348d8]/10 text-[#1348d8] dark:border dark:border-white/15 dark:bg-white/10 dark:text-[#93c5fd]">
+                <MoveHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-semibold text-[#111626] dark:text-white">Panning &amp; Width</p>
+                <p className="meta-tracked mt-0.5 truncate">
+                  {enablePan ? `${PAN_MODE_LABELS[panMode]} · ${panModelLabel}` : "Bypass"}
+                </p>
+              </div>
+            </div>
+            <CobaltToggle checked={enablePan} onChange={onEnablePanChange} label="Aktifkan Panning & Width" />
+          </div>
+
+          <div
+            aria-disabled={!enablePan}
+            className={`mt-3 space-y-2.5 border-t border-[#0f172a]/8 pt-2.5 dark:border-white/12 ${enablePan ? "" : "pointer-events-none opacity-40"}`}
+          >
+            <div role="group" aria-label="Metode panning" className="flex flex-wrap items-center justify-between gap-2">
+              <span className="meta-tracked">Metode</span>
+              <div className="flex flex-wrap gap-1">
+                {panOptions.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={!enablePan}
+                    aria-pressed={panModelId === id}
+                    className={settingPillClass(panModelId === id)}
+                    onClick={() => onPanModelChange(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div role="group" aria-label="Mode panning" className="flex flex-wrap items-center justify-between gap-2">
+              <span className="meta-tracked">Mode</span>
+              <div className="flex flex-wrap gap-1">
+                {(["prompt_only", "auto_balance"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    disabled={!enablePan}
+                    aria-pressed={panMode === mode}
+                    className={settingPillClass(panMode === mode)}
+                    onClick={() => onPanModeChange(mode)}
+                  >
+                    {PAN_MODE_LABELS[mode]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Analysis Window Mode */}
+        <div ref={manualEditorRef} className="soft-row relative rounded-2xl px-4 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1348d8]/10 text-[#1348d8] dark:border dark:border-white/15 dark:bg-white/10 dark:text-[#93c5fd]">
@@ -257,6 +543,21 @@ export function SoundSettingsCard({
                 </p>
               </div>
             </div>
+
+            {analysisMode === "manual" && (
+              <button
+                type="button"
+                onClick={() => setManualEditorOpen((prev) => !prev)}
+                aria-expanded={manualEditorOpen}
+                className={`shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition-colors ${
+                  manualEditorOpen
+                    ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6]"
+                    : "bg-[#1348d8]/10 text-[#1348d8] hover:bg-[#1348d8]/18 dark:bg-[#3b82f6]/20 dark:text-[#93c5fd] dark:hover:bg-[#3b82f6]/35"
+                }`}
+              >
+                {manualEditorOpen ? "Tutup" : "Atur Segmen"}
+              </button>
+            )}
           </div>
 
           <div
@@ -276,8 +577,20 @@ export function SoundSettingsCard({
                 type="button"
                 role="radio"
                 aria-checked={analysisMode === mode}
-                onClick={() => onAnalysisModeChange(mode)}
-                className={`cursor-pointer rounded-full py-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase transition-all ${
+                onClick={() => {
+                  if (mode === "manual") {
+                    if (analysisMode === "manual") {
+                      setManualEditorOpen((prev) => !prev);
+                    } else {
+                      onAnalysisModeChange("manual");
+                      setManualEditorOpen(true);
+                    }
+                  } else {
+                    setManualEditorOpen(false);
+                    onAnalysisModeChange(mode);
+                  }
+                }}
+                className={`cursor-pointer select-none rounded-full py-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase transition-all ${
                   analysisMode === mode
                     ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_14px_rgba(59,130,246,0.45)]"
                     : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
@@ -288,8 +601,26 @@ export function SoundSettingsCard({
             ))}
           </div>
 
-          {analysisMode === "manual" && (
-            <div className="mt-3 space-y-3 border-t border-[#0f172a]/8 pt-3 dark:border-white/12">
+          {analysisMode === "manual" && manualEditorOpen && (
+            <div
+              role="dialog"
+              aria-label="Editor segmen analisis manual"
+              className="glass-popover animate-popover-enter absolute right-0 bottom-full left-0 z-40 mb-2 space-y-3 rounded-2xl p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#0f172a]/8 pb-2 dark:border-white/12">
+                <span className="text-[10.5px] font-semibold tracking-[0.14em] text-[#59647d] uppercase dark:text-blue-200/75">
+                  Segmen Analisis Manual
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setManualEditorOpen(false)}
+                  aria-label="Tutup editor segmen"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#0f172a]/7 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#111626] transition-colors hover:bg-[#0f172a]/12 dark:bg-white/12 dark:text-white dark:hover:bg-white/20"
+                >
+                  <span>Selesai</span>
+                </button>
+              </div>
+
               {/* Active segment readout */}
               <div className="flex items-center justify-between text-[11px]">
                 <span className="font-mono-num font-semibold text-[#1348d8] dark:text-[#93c5fd]">
@@ -436,7 +767,7 @@ export function SoundSettingsCard({
           )}
         </div>
 
-        {/* Row 3: Full Track Render vs Preview */}
+        {/* Row 4: Full Track Render vs Preview */}
         <div className="soft-row rounded-2xl px-4 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3.5">
@@ -461,27 +792,33 @@ export function SoundSettingsCard({
             />
           </div>
 
-          {!isFullDuration && (
-            <div className="mt-3 flex items-center justify-between border-t border-[#0f172a]/8 pt-2.5 dark:border-white/12">
-              <span className="meta-tracked">Durasi Preview</span>
-              <div className="flex gap-1">
-                {[16, 30, 60].map((sec) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    onClick={() => onMaxRenderDurationChange(sec)}
-                    className={`cursor-pointer rounded-full px-2.5 py-0.5 font-mono-num text-[11px] font-medium transition-colors ${
-                      maxRenderDurationSec === sec
-                        ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
-                        : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
-                    }`}
-                  >
-                    {sec}s
-                  </button>
-                ))}
-              </div>
+          <div
+            aria-disabled={isFullDuration}
+            className={`mt-3 flex items-center justify-between border-t border-[#0f172a]/8 pt-2.5 transition-opacity duration-200 dark:border-white/12 ${
+              !isFullDuration
+                ? "opacity-100"
+                : "pointer-events-none select-none opacity-40"
+            }`}
+          >
+            <span className="meta-tracked">Durasi Preview</span>
+            <div className="flex gap-1">
+              {[16, 30, 60].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  disabled={isFullDuration}
+                  onClick={() => onMaxRenderDurationChange(sec)}
+                  className={`cursor-pointer rounded-full px-2.5 py-0.5 font-mono-num text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                    maxRenderDurationSec === sec
+                      ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                      : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
+                  }`}
+                >
+                  {sec}s
+                </button>
+              ))}
             </div>
-          )}
+          </div>
         </div>
       </div>
     </section>

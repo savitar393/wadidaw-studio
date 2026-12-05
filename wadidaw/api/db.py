@@ -60,6 +60,7 @@ class AppDatabase:
                     metrics_json TEXT NOT NULL,
                     duration_sec REAL NOT NULL,
                     latency_ms REAL NOT NULL,
+                    is_favorite INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL
                 );
 
@@ -67,6 +68,20 @@ class AppDatabase:
                     ON mix_history(user_id, created_at DESC);
                 """
             )
+            # Add mix settings to existing libraries.
+            existing_cols = {
+                str(r["name"]) for r in conn.execute("PRAGMA table_info(mix_history)").fetchall()
+            }
+            if "enable_eq" not in existing_cols:
+                conn.execute("ALTER TABLE mix_history ADD COLUMN enable_eq INTEGER NOT NULL DEFAULT 0")
+            if "eq_model_used" not in existing_cols:
+                conn.execute("ALTER TABLE mix_history ADD COLUMN eq_model_used TEXT")
+            if "eq_json" not in existing_cols:
+                conn.execute("ALTER TABLE mix_history ADD COLUMN eq_json TEXT")
+            if "pan_settings_json" not in existing_cols:
+                conn.execute("ALTER TABLE mix_history ADD COLUMN pan_settings_json TEXT")
+            if "is_favorite" not in existing_cols:
+                conn.execute("ALTER TABLE mix_history ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _row_to_user(row: sqlite3.Row, mix_count: int = 0) -> dict[str, Any]:
@@ -213,17 +228,25 @@ class AppDatabase:
         metrics: dict[str, Any],
         duration_sec: float,
         latency_ms: float,
+        enable_eq: bool = False,
+        eq_model_used: str | None = None,
+        eq_db: dict[str, dict[str, float]] | None = None,
+        pan_model_id: str | None = None,
+        pan_mode: str = "prompt_only",
+        is_favorite: bool = False,
     ) -> dict[str, Any]:
         now = time.time()
+        pan_settings = {"pan_model_id": pan_model_id, "pan_mode": pan_mode} if pan_model_id else None
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO mix_history (
                     user_id, track_title, source_mode, demo_song, prompt,
                     model_id, model_used, analysis_mode, analysis_windows_json,
-                    gains_json, metrics_json, duration_sec, latency_ms, created_at
+                    gains_json, metrics_json, duration_sec, latency_ms, created_at,
+                    enable_eq, eq_model_used, eq_json, pan_settings_json, is_favorite
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(user_id),
@@ -240,23 +263,45 @@ class AppDatabase:
                     float(duration_sec),
                     float(latency_ms),
                     now,
+                    1 if enable_eq else 0,
+                    eq_model_used,
+                    json.dumps(eq_db) if eq_db is not None else None,
+                    json.dumps(pan_settings) if pan_settings else None,
+                    int(is_favorite),
                 ),
             )
-            item_id = int(cur.lastrowid)
-            row = conn.execute(
-                """
-                SELECT m.*, u.display_name AS owner_name, u.email AS owner_email
-                FROM mix_history m
-                JOIN users u ON u.id = m.user_id
-                WHERE m.id = ?
-                """,
-                (item_id,),
-            ).fetchone()
-            assert row is not None
-            return self._row_to_history(row)
+            return self._get_history_item(conn, int(cur.lastrowid))
+
+    def _get_history_item(self, conn: sqlite3.Connection, item_id: int) -> dict[str, Any]:
+        row = conn.execute(
+            """
+            SELECT m.*, u.display_name AS owner_name, u.email AS owner_email
+            FROM mix_history m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.id = ?
+            """,
+            (item_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError("Riwayat mix tidak ditemukan.")
+        return self._row_to_history(row)
+
+    def set_mix_favorite(self, item_id: int, *, user_id: int, is_favorite: bool) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            updated = conn.execute(
+                "UPDATE mix_history SET is_favorite = ? WHERE id = ? AND user_id = ?",
+                (int(is_favorite), item_id, user_id),
+            )
+            if not updated.rowcount:
+                raise KeyError("Riwayat mix tidak ditemukan.")
+            return self._get_history_item(conn, item_id)
 
     @staticmethod
     def _row_to_history(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
+        eq_raw = row["eq_json"] if "eq_json" in keys else None
+        pan_raw = row["pan_settings_json"] if "pan_settings_json" in keys else None
+        pan = json.loads(pan_raw) if pan_raw else {}
         return {
             "id": int(row["id"]),
             "user_id": int(row["user_id"]),
@@ -271,37 +316,41 @@ class AppDatabase:
             "analysis_mode": str(row["analysis_mode"]),
             "analysis_windows_sec": json.loads(row["analysis_windows_json"]),
             "gains_db": json.loads(row["gains_json"]),
+            "enable_eq": bool(row["enable_eq"]) if "enable_eq" in keys else False,
+            "eq_model_used": row["eq_model_used"] if "eq_model_used" in keys else None,
+            "eq_db": json.loads(eq_raw) if eq_raw else None,
+            "pan_model_id": pan.get("pan_model_id"),
+            "pan_mode": pan.get("pan_mode", "prompt_only"),
+            "is_favorite": bool(row["is_favorite"]),
             "metrics": json.loads(row["metrics_json"]),
             "duration_sec": float(row["duration_sec"]),
             "latency_ms": float(row["latency_ms"]),
             "created_at": float(row["created_at"]),
         }
 
-    def list_mix_history(self, *, user_id: int | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def list_mix_history(
+        self, *, user_id: int | None = None, favorites_only: bool = False, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        filters = []
+        params = []
+        if user_id is not None:
+            filters.append("m.user_id = ?")
+            params.append(user_id)
+        if favorites_only:
+            filters.append("m.is_favorite = 1")
+        where = "WHERE " + " AND ".join(filters) if filters else ""
         with self._lock, self._connect() as conn:
-            if user_id is not None:
-                rows = conn.execute(
-                    """
-                    SELECT m.*, u.display_name AS owner_name, u.email AS owner_email
-                    FROM mix_history m
-                    JOIN users u ON u.id = m.user_id
-                    WHERE m.user_id = ?
-                    ORDER BY m.created_at DESC
-                    LIMIT ?
-                    """,
-                    (int(user_id), int(limit)),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT m.*, u.display_name AS owner_name, u.email AS owner_email
-                    FROM mix_history m
-                    JOIN users u ON u.id = m.user_id
-                    ORDER BY m.created_at DESC
-                    LIMIT ?
-                    """,
-                    (int(limit),),
-                ).fetchall()
+            rows = conn.execute(
+                f"""
+                SELECT m.*, u.display_name AS owner_name, u.email AS owner_email
+                FROM mix_history m
+                JOIN users u ON u.id = m.user_id
+                {where}
+                ORDER BY m.created_at DESC
+                LIMIT ?
+                """,
+                (*params, limit),
+            ).fetchall()
             return [self._row_to_history(r) for r in rows]
 
     def delete_mix_history(self, item_id: int, *, requester_id: int, is_admin: bool) -> None:

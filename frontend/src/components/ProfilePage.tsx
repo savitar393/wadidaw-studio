@@ -29,6 +29,21 @@ interface ProfilePageProps {
   onLogout: () => void;
 }
 
+const AUTH_VALIDATION_MESSAGES: Record<string, { missing: string; invalid: string }> = {
+  "auth-name": {
+    missing: "Isi nama tampilan terlebih dahulu.",
+    invalid: "Nama tampilan minimal 2 karakter.",
+  },
+  "auth-email": {
+    missing: "Isi email terlebih dahulu.",
+    invalid: "Masukkan alamat email yang valid.",
+  },
+  "auth-password": {
+    missing: "Isi password terlebih dahulu.",
+    invalid: "Password minimal 8 karakter.",
+  },
+};
+
 export function ProfilePage({
   currentUser,
   onAuthSuccess,
@@ -152,12 +167,9 @@ export function ProfilePage({
     return (
       <section className="soft-card mx-auto max-w-md rounded-[28px] p-6 sm:p-7">
         <div className="mb-5 flex items-center justify-between">
-          <div>
-            <h2 className="eyebrow-label">Akses Studio</h2>
-            <p className="mt-1 text-lg font-bold text-[#111626] dark:text-white">
-              {authMode === "login" ? "Masuk ke Akun" : "Buat Akun Baru"}
-            </p>
-          </div>
+          <h2 className="text-lg font-bold text-[#111626] dark:text-white">
+            {authMode === "login" ? "Sign in" : "Buat Akun Baru"}
+          </h2>
 
           <div className="inline-flex rounded-full bg-[#0f172a]/7 p-0.5 text-[10px] font-semibold tracking-[0.12em] uppercase dark:border dark:border-white/15 dark:bg-white/8">
             <button
@@ -200,7 +212,19 @@ export function ProfilePage({
           </div>
         )}
 
-        <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+        <form
+          onSubmit={handleAuthSubmit}
+          onInvalid={(event) => {
+            const input = event.target;
+            if (!(input instanceof HTMLInputElement)) return;
+            const messages = AUTH_VALIDATION_MESSAGES[input.id];
+            if (messages) input.setCustomValidity(input.validity.valueMissing ? messages.missing : messages.invalid);
+          }}
+          onInput={(event) => {
+            if (event.target instanceof HTMLInputElement) event.target.setCustomValidity("");
+          }}
+          className="space-y-3.5"
+        >
           {authMode === "register" && (
             <div>
               <label
@@ -268,13 +292,6 @@ export function ProfilePage({
           </button>
         </form>
 
-        {authMode === "register" && (
-          <p className="mt-4 rounded-2xl bg-[#1348d8]/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-[#1d3a8a] dark:border dark:border-[#93c5fd]/25 dark:bg-[#3b82f6]/15 dark:text-blue-100/85">
-            Akun pertama yang mendaftar otomatis memperoleh role{" "}
-            <strong className="dark:text-white">ADMIN</strong> untuk mengelola pengguna dan RBAC; pendaftaran
-            berikutnya memperoleh role <strong className="dark:text-white">USER</strong>.
-          </p>
-        )}
       </section>
     );
   }

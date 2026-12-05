@@ -348,6 +348,7 @@ def render_gain_staged_mix(
     pans: Sequence[float] | np.ndarray | None = None,
     eq_db: Sequence[Sequence[float]] | np.ndarray | None = None,
     sample_rate: int = SAMPLE_RATE_RAW,
+    widths: Sequence[float] | np.ndarray | None = None,
 ) -> dict[str, object]:
     """Render a stereo mix at original 44.1 kHz resolution and compute audio safety metrics.
 
@@ -402,6 +403,21 @@ def render_gain_staged_mix(
             for i in range(4)
         ]
 
+    from wadidaw.dsp_pan import apply_mid_side_width_np
+
+    effective_widths = np.ones(4, dtype=np.float32)
+    if widths is not None:
+        requested = np.asarray(widths, dtype=np.float32)
+        if requested.shape != (4,) or not np.isfinite(requested).all():
+            raise ValueError("Expected four finite stereo widths.")
+        effective_widths = np.clip(requested, 0.0, 2.0)
+        if active_mask is not None:
+            effective_widths[~mask] = 1.0
+        stem_arrays = [
+            apply_mid_side_width_np(stem, float(width)) if width != 1 else stem
+            for stem, width in zip(stem_arrays, effective_widths)
+        ]
+
     tensors = [torch.from_numpy(s) for s in stem_arrays]
     gains_tensor = torch.from_numpy(effective_gains)
     pans_tensor = torch.from_numpy(effective_pans)
@@ -417,6 +433,7 @@ def render_gain_staged_mix(
 
     result: dict[str, object] = {
         "mix": mix,
+        "effective_widths": dict(zip(STEM_NAMES, map(float, effective_widths))),
         "effective_gains_db": {name: round(float(effective_gains[i]), 4) for i, name in enumerate(STEM_NAMES)},
         "effective_pans": {name: round(float(effective_pans[i]), 4) for i, name in enumerate(STEM_NAMES)},
         "metrics": {

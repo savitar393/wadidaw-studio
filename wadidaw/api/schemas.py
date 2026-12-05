@@ -9,13 +9,14 @@ from pydantic import BaseModel, Field
 
 StemKey = Literal["vocals", "drums", "bass", "other"]
 AnalysisMode = Literal["auto_active", "full_sliding", "manual"]
+PanMode = Literal["prompt_only", "auto_balance"]
 UserRole = Literal["user", "admin"]
 
 
 class ModelInfo(BaseModel):
     id: str
     label: str
-    kind: Literal["encoder_probe", "legacy_fusion", "dsp_fallback"]
+    kind: Literal["encoder_probe", "legacy_fusion", "dsp_fallback", "eq_probe", "eq_rule_fallback", "pan_rule", "pan_probe"]
     encoder: str | None = None
     path: str | None = None
     is_default: bool = False
@@ -29,6 +30,15 @@ class HealthResponse(BaseModel):
     active_model_kind: str
     available_models_count: int
     musdb_demo_available: bool
+    separation_available: bool = False
+
+
+class SeparationResponse(BaseModel):
+    separation_id: str
+    status: Literal["queued", "processing", "ready", "failed"]
+    duration_sec: float
+    error: str | None = None
+    stem_sizes_bytes: dict[StemKey, int] = Field(default_factory=dict)
 
 
 class DemoTrackInfo(BaseModel):
@@ -69,6 +79,19 @@ class MixResponse(BaseModel):
     prompt: str
     gains_db: dict[str, float]
     ai_gains_db: dict[str, float]
+    enable_pan: bool = False
+    pan_model_id: str | None = None
+    pan_mode: PanMode = "prompt_only"
+    pans: dict[str, float] = Field(default_factory=dict)
+    widths: dict[str, float] = Field(default_factory=dict)
+    enable_eq: bool = False
+    eq_model_id: str | None = None
+    eq_model_used: str | None = None
+    eq_auto_tone_gamma: float = 0.4
+    eq_db: dict[str, dict[str, float]] | None = None
+    ai_eq_db: dict[str, dict[str, float]] | None = None
+    eq_tau_pred_db: dict[str, dict[str, float]] | None = None
+    eq_band_profile_pred_db: dict[str, dict[str, float]] | None = None
     loudness_measured_db: dict[str, float]
     loudness_pred_db: dict[str, float] | None = None
     balance_pred_db: dict[str, float] | None = None
@@ -84,10 +107,23 @@ class MixResponse(BaseModel):
     mixed_audio_url: str
     original_audio_url: str
     saved_history_id: int | None = None
+    saved_history_owner_id: int | None = None
+    guest_save_token: str | None = None
+    is_favorite: bool = False
 
 
 class RerenderRequest(BaseModel):
     gains_db: dict[str, float] = Field(..., description="Per-stem manual gain adjustments in dB.")
+    pans: dict[str, float] | None = None
+    widths: dict[str, float] | None = None
+    eq_db: dict[str, dict[str, float]] | None = Field(
+        default=None,
+        description="Optional per-stem 3-band EQ adjustments (`low`, `mid`, `high`) in dB.",
+    )
+    enable_eq: bool | None = Field(
+        default=None,
+        description="Optional override to enable or bypass 3-band EQ during rerender.",
+    )
     enable_limiter: bool = Field(default=True, description="Apply uniform headroom peak limiter.")
     target_peak_dbfs: float = Field(default=-1.0, ge=-12.0, le=0.0)
 
@@ -95,6 +131,10 @@ class RerenderRequest(BaseModel):
 class RerenderResponse(BaseModel):
     mix_id: str
     gains_db: dict[str, float]
+    pans: dict[str, float] = Field(default_factory=dict)
+    widths: dict[str, float] = Field(default_factory=dict)
+    enable_eq: bool = False
+    eq_db: dict[str, dict[str, float]] | None = None
     enable_limiter: bool
     target_peak_dbfs: float
     metrics: AudioSafetyMetrics
@@ -138,6 +178,7 @@ class MixHistoryItem(BaseModel):
     owner_name: str
     owner_email: str
     track_title: str
+    is_favorite: bool = False
     source_mode: str
     demo_song: str | None = None
     prompt: str
@@ -146,10 +187,23 @@ class MixHistoryItem(BaseModel):
     analysis_mode: str
     analysis_windows_sec: list[float]
     gains_db: dict[str, float]
+    pan_model_id: str | None = None
+    pan_mode: PanMode = "prompt_only"
+    enable_eq: bool = False
+    eq_model_used: str | None = None
+    eq_db: dict[str, dict[str, float]] | None = None
     metrics: AudioSafetyMetrics
     duration_sec: float
     latency_ms: float
     created_at: float
+
+
+class MixFavoriteRequest(BaseModel):
+    is_favorite: bool
+
+
+class GuestFavoriteRequest(BaseModel):
+    token: str = Field(max_length=128)
 
 
 class AdminUserUpdateRequest(BaseModel):

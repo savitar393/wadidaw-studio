@@ -1,0 +1,792 @@
+{
+  "spatial_rule_fallback": {
+    "validation": {
+      "prompt_only": {
+        "pan_mae": 0.007590627763420343,
+        "width_mae": 0.019940625876188278,
+        "direction_acc": 0.96484375,
+        "neutral_leakage": 0.0,
+        "neutral_failure_rate": 0.0,
+        "unrequested_mae": 0.0,
+        "neutral_intent_mae": 0.0,
+        "auto_direction_acc": null,
+        "by_category": {
+          "pan": {
+            "pan_mae": 0.013692440465092659,
+            "width_mae": 0.0,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "width": {
+            "pan_mae": 0.0,
+            "width_mae": 0.06028783321380615,
+            "direction_acc": 0.9067983031272888,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "soundstage": {
+            "pan_mae": 0.020394742488861084,
+            "width_mae": 0.021546058356761932,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "mixed": {
+            "pan_mae": 0.005863488651812077,
+            "width_mae": 0.02311677858233452,
+            "direction_acc": 0.9594444632530212,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "neutral": {
+            "pan_mae": 0.0,
+            "width_mae": 0.0,
+            "direction_acc": null,
+            "neutral_leakage": 0.0,
+            "neutral_failure_rate": 0.0,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": 0.0,
+            "auto_direction_acc": null
+          }
+        },
+        "macro_mae": 0.014490134175866842,
+        "count": 1600
+      },
+      "auto_balance": {
+        "pan_mae": 0.007278444245457649,
+        "width_mae": 0.019774531945586205,
+        "direction_acc": 0.9677466154098511,
+        "neutral_leakage": 0.0,
+        "neutral_failure_rate": 0.0,
+        "unrequested_mae": 0.0,
+        "neutral_intent_mae": 0.0,
+        "auto_direction_acc": 1.0,
+        "by_category": {
+          "pan": {
+            "pan_mae": 0.012483551166951656,
+            "width_mae": 0.0,
+            "direction_acc": 0.9920904636383057,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "width": {
+            "pan_mae": 0.0,
+            "width_mae": 0.05980437621474266,
+            "direction_acc": 0.9244443774223328,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "soundstage": {
+            "pan_mae": 0.020394742488861084,
+            "width_mae": 0.021546058356761932,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "mixed": {
+            "pan_mae": 0.005429307464510202,
+            "width_mae": 0.02272604964673519,
+            "direction_acc": 0.9601572155952454,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "neutral": {
+            "pan_mae": 0.0,
+            "width_mae": 0.0,
+            "direction_acc": null,
+            "neutral_leakage": 0.0,
+            "neutral_failure_rate": 0.0,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": 0.0,
+            "auto_direction_acc": 1.0
+          }
+        },
+        "macro_mae": 0.014238408533856273,
+        "count": 1600
+      }
+    },
+    "test_synthetic_pan": {
+      "prompt_only": {
+        "pan_mae": 0.010235626250505447,
+        "width_mae": 0.010276878252625465,
+        "direction_acc": 1.0,
+        "neutral_leakage": 0.0,
+        "neutral_failure_rate": 0.0,
+        "unrequested_mae": 0.0,
+        "neutral_intent_mae": 0.0,
+        "auto_direction_acc": null,
+        "by_category": {
+          "pan": {
+            "pan_mae": 0.025236843153834343,
+            "width_mae": 0.0,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "width": {
+            "pan_mae": 0.0,
+            "width_mae": 0.024838823825120926,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "soundstage": {
+            "pan_mae": 0.016578955575823784,
+            "width_mae": 0.017684219405055046,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "mixed": {
+            "pan_mae": 0.01205592043697834,
+            "width_mae": 0.011565792374312878,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "neutral": {
+            "pan_mae": 0.0,
+            "width_mae": 0.0,
+            "direction_acc": null,
+            "neutral_leakage": 0.0,
+            "neutral_failure_rate": 0.0,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": 0.0,
+            "auto_direction_acc": null
+          }
+        },
+        "macro_mae": 0.010796055477112532,
+        "count": 4000
+      },
+      "auto_balance": {
+        "pan_mae": 0.009427405893802643,
+        "width_mae": 0.00987887941300869,
+        "direction_acc": 0.9882318377494812,
+        "neutral_leakage": 0.0,
+        "neutral_failure_rate": 0.0,
+        "unrequested_mae": 0.0,
+        "neutral_intent_mae": 0.0,
+        "auto_direction_acc": 1.0,
+        "by_category": {
+          "pan": {
+            "pan_mae": 0.022376827895641327,
+            "width_mae": 0.0,
+            "direction_acc": 0.9689608812332153,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "width": {
+            "pan_mae": 0.0,
+            "width_mae": 0.02325013279914856,
+            "direction_acc": 0.9995549917221069,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "soundstage": {
+            "pan_mae": 0.016578955575823784,
+            "width_mae": 0.017684221267700195,
+            "direction_acc": 1.0,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "mixed": {
+            "pan_mae": 0.010662141256034374,
+            "width_mae": 0.011059753596782684,
+            "direction_acc": 0.9855769276618958,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "neutral": {
+            "pan_mae": 0.0,
+            "width_mae": 0.0,
+            "direction_acc": null,
+            "neutral_leakage": 0.0,
+            "neutral_failure_rate": 0.0,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": 0.0,
+            "auto_direction_acc": 1.0
+          }
+        },
+        "macro_mae": 0.010161203239113093,
+        "count": 4000
+      }
+    },
+    "test_curated_pan": {
+      "prompt_only": {
+        "pan_mae": 0.022441666573286057,
+        "width_mae": 0.004174998961389065,
+        "direction_acc": 0.9287683963775635,
+        "neutral_leakage": 0.0,
+        "neutral_failure_rate": 0.0,
+        "unrequested_mae": 0.007314286660403013,
+        "neutral_intent_mae": 0.0,
+        "auto_direction_acc": null,
+        "by_category": {
+          "pan": {
+            "pan_mae": 0.03350000083446503,
+            "width_mae": 0.0,
+            "direction_acc": 0.8992933034896851,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "width": {
+            "pan_mae": 0.009000000543892384,
+            "width_mae": 0.01654166541993618,
+            "direction_acc": 0.9487632513046265,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.00566666666418314,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "soundstage": {
+            "pan_mae": 0.05558333173394203,
+            "width_mae": 0.0,
+            "direction_acc": 0.9437984228134155,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.028333334252238274,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "mixed": {
+            "pan_mae": 0.014125000685453415,
+            "width_mae": 0.004333332180976868,
+            "direction_acc": 0.9242424368858337,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0025714286603033543,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": null
+          },
+          "neutral": {
+            "pan_mae": 0.0,
+            "width_mae": 0.0,
+            "direction_acc": null,
+            "neutral_leakage": 0.0,
+            "neutral_failure_rate": 0.0,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": 0.0,
+            "auto_direction_acc": null
+          }
+        },
+        "macro_mae": 0.01330833313986659,
+        "count": 1500
+      },
+      "auto_balance": {
+        "pan_mae": 0.02184387668967247,
+        "width_mae": 0.004174999892711639,
+        "direction_acc": 0.9686035513877869,
+        "neutral_leakage": 0.0,
+        "neutral_failure_rate": 0.0,
+        "unrequested_mae": 0.007314286660403013,
+        "neutral_intent_mae": 0.0,
+        "auto_direction_acc": 0.9937736988067627,
+        "by_category": {
+          "pan": {
+            "pan_mae": 0.03192725032567978,
+            "width_mae": 0.0,
+            "direction_acc": 0.9492753744125366,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 1.0
+          },
+          "width": {
+            "pan_mae": 0.009000000543892384,
+            "width_mae": 0.01654166728258133,
+            "direction_acc": 0.982206404209137,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.00566666666418314,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 0.9981111884117126
+          },
+          "soundstage": {
+            "pan_mae": 0.05473342165350914,
+            "width_mae": 0.0,
+            "direction_acc": 0.9786821603775024,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.028333334252238274,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 0.9731884002685547
+          },
+          "mixed": {
+            "pan_mae": 0.013558709062635899,
+            "width_mae": 0.004333333112299442,
+            "direction_acc": 0.9642857313156128,
+            "neutral_leakage": null,
+            "neutral_failure_rate": null,
+            "unrequested_mae": 0.0025714286603033543,
+            "neutral_intent_mae": null,
+            "auto_direction_acc": 0.9975000023841858
+          },
+          "neutral": {
+            "pan_mae": 0.0,
+            "width_mae": 0.0,
+            "direction_acc": null,
+            "neutral_leakage": 0.0,
+            "neutral_failure_rate": 0.0,
+            "unrequested_mae": 0.0,
+            "neutral_intent_mae": 0.0,
+            "auto_direction_acc": 1.0
+          }
+        },
+        "macro_mae": 0.013009438198059798,
+        "count": 1500
+      }
+    }
+  },
+  "validation": {
+    "prompt_only": {
+      "pan_mae": 0.07717648148536682,
+      "width_mae": 0.11119600385427475,
+      "direction_acc": 0.925491988658905,
+      "neutral_leakage": 0.0048699271865189075,
+      "neutral_failure_rate": 0.0,
+      "unrequested_mae": 0.03383985161781311,
+      "neutral_intent_mae": 0.017666714265942574,
+      "auto_direction_acc": null,
+      "by_category": {
+        "pan": {
+          "pan_mae": 0.17279118299484253,
+          "width_mae": 0.029311740770936012,
+          "direction_acc": 0.9888144135475159,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.032758526504039764,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "width": {
+          "pan_mae": 0.018080955371260643,
+          "width_mae": 0.20555123686790466,
+          "direction_acc": 0.9100877642631531,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.03369143232703209,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "soundstage": {
+          "pan_mae": 0.1051882952451706,
+          "width_mae": 0.1897522211074829,
+          "direction_acc": 0.8159999847412109,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.036949265748262405,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "mixed": {
+          "pan_mae": 0.1015484631061554,
+          "width_mae": 0.12457829713821411,
+          "direction_acc": 0.9694443941116333,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.05238940194249153,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "neutral": {
+          "pan_mae": 0.006794977467507124,
+          "width_mae": 0.028538452461361885,
+          "direction_acc": null,
+          "neutral_leakage": 0.00486992672085762,
+          "neutral_failure_rate": 0.0,
+          "unrequested_mae": 0.017666714265942574,
+          "neutral_intent_mae": 0.017666714265942574,
+          "auto_direction_acc": null
+        }
+      },
+      "macro_mae": 0.09821358225308359,
+      "count": 1600
+    },
+    "auto_balance": {
+      "pan_mae": 0.19322165846824646,
+      "width_mae": 0.12959963083267212,
+      "direction_acc": 0.9115586876869202,
+      "neutral_leakage": 0.0048699271865189075,
+      "neutral_failure_rate": 0.0,
+      "unrequested_mae": 0.11663219332695007,
+      "neutral_intent_mae": 0.017666714265942574,
+      "auto_direction_acc": 0.594494640827179,
+      "by_category": {
+        "pan": {
+          "pan_mae": 0.24889715015888214,
+          "width_mae": 0.06156251206994057,
+          "direction_acc": 0.9514123797416687,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.10018248111009598,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.6606553792953491
+        },
+        "width": {
+          "pan_mae": 0.15444310009479523,
+          "width_mae": 0.20425346493721008,
+          "direction_acc": 0.9044444561004639,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.1286480873823166,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.5583724975585938
+        },
+        "soundstage": {
+          "pan_mae": 0.21348218619823456,
+          "width_mae": 0.21315674483776093,
+          "direction_acc": 0.8159999847412109,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.12709520757198334,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.49138471484184265
+        },
+        "mixed": {
+          "pan_mae": 0.19895057380199432,
+          "width_mae": 0.1348041445016861,
+          "direction_acc": 0.9595959782600403,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.12317312508821487,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.6106474995613098
+        },
+        "neutral": {
+          "pan_mae": 0.15926997363567352,
+          "width_mae": 0.05409172177314758,
+          "direction_acc": null,
+          "neutral_leakage": 0.00486992672085762,
+          "neutral_failure_rate": 0.0,
+          "unrequested_mae": 0.10668084770441055,
+          "neutral_intent_mae": 0.017666714265942574,
+          "auto_direction_acc": 0.6397693157196045
+        }
+      },
+      "macro_mae": 0.1642911572009325,
+      "count": 1600
+    }
+  },
+  "test_synthetic_pan": {
+    "prompt_only": {
+      "pan_mae": 0.07459869980812073,
+      "width_mae": 0.13867105543613434,
+      "direction_acc": 0.9114851355552673,
+      "neutral_leakage": 0.005071887280791998,
+      "neutral_failure_rate": 0.03333333507180214,
+      "unrequested_mae": 0.046200163662433624,
+      "neutral_intent_mae": 0.016057008877396584,
+      "auto_direction_acc": null,
+      "by_category": {
+        "pan": {
+          "pan_mae": 0.18226157128810883,
+          "width_mae": 0.04006738215684891,
+          "direction_acc": 0.9661319255828857,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.0484919436275959,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "width": {
+          "pan_mae": 0.02517290599644184,
+          "width_mae": 0.28402453660964966,
+          "direction_acc": 0.8502192497253418,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.06278606504201889,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "soundstage": {
+          "pan_mae": 0.06740202754735947,
+          "width_mae": 0.2147848904132843,
+          "direction_acc": 0.9025875329971313,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.03990062698721886,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "mixed": {
+          "pan_mae": 0.1113378256559372,
+          "width_mae": 0.15685617923736572,
+          "direction_acc": 0.9269437193870544,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.07169757038354874,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "neutral": {
+          "pan_mae": 0.0051066032610833645,
+          "width_mae": 0.027007414028048515,
+          "direction_acc": null,
+          "neutral_leakage": 0.005071887746453285,
+          "neutral_failure_rate": 0.03333333507180214,
+          "unrequested_mae": 0.016057008877396584,
+          "neutral_intent_mae": 0.016057008877396584,
+          "auto_direction_acc": null
+        }
+      },
+      "macro_mae": 0.11140213361941279,
+      "count": 4000
+    },
+    "auto_balance": {
+      "pan_mae": 0.18718542158603668,
+      "width_mae": 0.148316890001297,
+      "direction_acc": 0.8903768062591553,
+      "neutral_leakage": 0.005071887280791998,
+      "neutral_failure_rate": 0.03333333507180214,
+      "unrequested_mae": 0.12171337008476257,
+      "neutral_intent_mae": 0.016057008877396584,
+      "auto_direction_acc": 0.6419355869293213,
+      "by_category": {
+        "pan": {
+          "pan_mae": 0.24703308939933777,
+          "width_mae": 0.056356240063905716,
+          "direction_acc": 0.9068825840950012,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.0971984788775444,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.7121902108192444
+        },
+        "width": {
+          "pan_mae": 0.15285907685756683,
+          "width_mae": 0.27258920669555664,
+          "direction_acc": 0.8506898283958435,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.14789973199367523,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.5836653709411621
+        },
+        "soundstage": {
+          "pan_mae": 0.18663382530212402,
+          "width_mae": 0.2213486135005951,
+          "direction_acc": 0.9025875329971313,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.12858660519123077,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.5979651808738708
+        },
+        "mixed": {
+          "pan_mae": 0.2040664255619049,
+          "width_mae": 0.15824198722839355,
+          "direction_acc": 0.9033882021903992,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.13357530534267426,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.6347684860229492
+        },
+        "neutral": {
+          "pan_mae": 0.15405362844467163,
+          "width_mae": 0.057062625885009766,
+          "direction_acc": null,
+          "neutral_leakage": 0.005071887746453285,
+          "neutral_failure_rate": 0.03333333507180214,
+          "unrequested_mae": 0.1055581271648407,
+          "neutral_intent_mae": 0.016057008877396584,
+          "auto_direction_acc": 0.6729972958564758
+        }
+      },
+      "macro_mae": 0.1710244718939066,
+      "count": 4000
+    }
+  },
+  "test_curated_pan": {
+    "prompt_only": {
+      "pan_mae": 0.08100276440382004,
+      "width_mae": 0.10185792297124863,
+      "direction_acc": 0.874387264251709,
+      "neutral_leakage": 0.022860068827867508,
+      "neutral_failure_rate": 0.6033333539962769,
+      "unrequested_mae": 0.04785865917801857,
+      "neutral_intent_mae": 0.029612639918923378,
+      "auto_direction_acc": null,
+      "by_category": {
+        "pan": {
+          "pan_mae": 0.17570699751377106,
+          "width_mae": 0.038687460124492645,
+          "direction_acc": 0.9611307382583618,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.05697592347860336,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "width": {
+          "pan_mae": 0.021647801622748375,
+          "width_mae": 0.179481640458107,
+          "direction_acc": 0.7614840865135193,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.03643471375107765,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "soundstage": {
+          "pan_mae": 0.1172543615102768,
+          "width_mae": 0.14807863533496857,
+          "direction_acc": 0.9257106184959412,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.0644606426358223,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "mixed": {
+          "pan_mae": 0.07573674619197845,
+          "width_mae": 0.09848451614379883,
+          "direction_acc": 0.8522727489471436,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.051809363067150116,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": null
+        },
+        "neutral": {
+          "pan_mae": 0.014667929150164127,
+          "width_mae": 0.044557347893714905,
+          "direction_acc": null,
+          "neutral_leakage": 0.022860068827867508,
+          "neutral_failure_rate": 0.6033333539962769,
+          "unrequested_mae": 0.029612639918923378,
+          "neutral_intent_mae": 0.029612639918923378,
+          "auto_direction_acc": null
+        }
+      },
+      "macro_mae": 0.09143034359440208,
+      "count": 1500
+    },
+    "auto_balance": {
+      "pan_mae": 0.19080549478530884,
+      "width_mae": 0.12046902626752853,
+      "direction_acc": 0.8606685996055603,
+      "neutral_leakage": 0.022860068827867508,
+      "neutral_failure_rate": 0.6033333539962769,
+      "unrequested_mae": 0.12345381826162338,
+      "neutral_intent_mae": 0.029612639918923378,
+      "auto_direction_acc": 0.614084780216217,
+      "by_category": {
+        "pan": {
+          "pan_mae": 0.25070181488990784,
+          "width_mae": 0.06562104821205139,
+          "direction_acc": 0.9130434989929199,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.11474346369504929,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.6769881248474121
+        },
+        "width": {
+          "pan_mae": 0.15752725303173065,
+          "width_mae": 0.19354082643985748,
+          "direction_acc": 0.7669039368629456,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.13016974925994873,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.608817458152771
+        },
+        "soundstage": {
+          "pan_mae": 0.20202745497226715,
+          "width_mae": 0.16202867031097412,
+          "direction_acc": 0.9257106184959412,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.13632622361183167,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.5730291604995728
+        },
+        "mixed": {
+          "pan_mae": 0.18846923112869263,
+          "width_mae": 0.11492431908845901,
+          "direction_acc": 0.841269850730896,
+          "neutral_leakage": null,
+          "neutral_failure_rate": null,
+          "unrequested_mae": 0.12526357173919678,
+          "neutral_intent_mae": null,
+          "auto_direction_acc": 0.5930079817771912
+        },
+        "neutral": {
+          "pan_mae": 0.1553017944097519,
+          "width_mae": 0.06623027473688126,
+          "direction_acc": null,
+          "neutral_leakage": 0.022860068827867508,
+          "neutral_failure_rate": 0.6033333539962769,
+          "unrequested_mae": 0.11076604574918747,
+          "neutral_intent_mae": 0.029612639918923378,
+          "auto_direction_acc": 0.6184444427490234
+        }
+      },
+      "macro_mae": 0.15563726872205735,
+      "count": 1500
+    }
+  },
+  "paired_controls": {
+    "guitar_left_right_success": 1.0,
+    "drum_auto_reversal_success": 0.0,
+    "other_controls_drift": 0.05144383864743369,
+    "examples": 64,
+    "drum_pairs": 64,
+    "guitar_pairs": 64
+  }
+}

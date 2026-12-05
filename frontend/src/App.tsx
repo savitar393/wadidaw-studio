@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { AudioABPlayer } from "./components/AudioABPlayer";
 import { ExplorePage } from "./components/ExplorePage";
@@ -10,26 +10,42 @@ import { SoundSettingsCard } from "./components/SoundSettingsCard";
 import { StudioDock } from "./components/StudioDock";
 import { TopBar } from "./components/TopBar";
 import {
+  ApiError,
   createMix,
+  createSeparation,
   fetchCurrentUser,
+  fetchEqModels,
   fetchHealth,
   fetchModels,
+  fetchPanModels,
   fetchPresets,
+  fetchSeparation,
   getStoredToken,
   rerenderMix,
+  saveGuestFavorite,
+  setLibraryFavorite,
   setStoredToken,
 } from "./lib/api";
 import {
   STEM_ORDER,
+  cloneEqMap,
+  copyPanControls,
+  createZeroEqMap,
   type AnalysisMode,
   type DemoTrackInfo,
+  type EqBandKey,
+  type EqMap,
   type HealthResponse,
   type ManualInterval,
   type MixHistoryItem,
   type MixResponse,
   type ModelInfo,
+  type PanControls,
+  type PanMode,
   type PageTab,
   type PromptRecipe,
+  type SeparationJob,
+  type SourceMode,
   type StemKey,
   type UserPublic,
 } from "./types/api";
@@ -89,14 +105,34 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [selectedModelId, setSelectedModelId] = useState<string>("auto");
+  const [eqModels, setEqModels] = useState<ModelInfo[]>([]);
+  const [selectedEqModelId, setSelectedEqModelId] = useState<string>("auto");
+  const [enableEq, setEnableEq] = useState<boolean>(true);
+  const [eqAutoToneGamma, setEqAutoToneGamma] = useState<number>(0.4);
+  const [enablePan, setEnablePan] = useState(false);
+  const [panModels, setPanModels] = useState<ModelInfo[]>([]);
+  const [panModelId, setPanModelId] = useState("dsp");
+  const [panMode, setPanMode] = useState<PanMode>("prompt_only");
   const [presetPrompts, setPresetPrompts] = useState<string[]>([]);
   const [promptRecipes, setPromptRecipes] = useState<PromptRecipe[]>([]);
   const [demoTracks, setDemoTracks] = useState<DemoTrackInfo[]>([]);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  const [sourceMode, setSourceMode] = useState<"upload" | "demo">("upload");
+  const [mixSourceMode, setMixSourceMode] = useState<Exclude<SourceMode, "song">>("upload");
+  const [splitMode, setSplitMode] = useState(false);
+  const sourceMode = splitMode ? "song" : mixSourceMode;
+  const setSourceMode = useCallback((mode: SourceMode) => {
+    if (mode !== "song") setMixSourceMode(mode);
+    setSplitMode(mode === "song");
+  }, []);
   const [stems, setStems] = useState<Partial<Record<StemKey, File>>>({});
+  const [separatedEdits, setSeparatedEdits] = useState<Partial<Record<StemKey, File | null>>>({});
+  const [songFile, setSongFile] = useState<File | null>(null);
+  const [separation, setSeparation] = useState<SeparationJob | null>(null);
+  const [startingSeparation, setStartingSeparation] = useState(false);
+  const [separationError, setSeparationError] = useState<string | null>(null);
   const [selectedDemoSong, setSelectedDemoSong] = useState<string>("");
+  const [customTrackTitle, setCustomTrackTitle] = useState<string | null>(null);
   const [uploadedDurationSec, setUploadedDurationSec] = useState<number>(60);
 
   const [prompt, setPrompt] = useState<string>(
@@ -114,27 +150,39 @@ export default function App() {
   const [isRerendering, setIsRerendering] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [mixResult, setMixResult] = useState<MixResponse | null>(null);
+  const [savingFavorite, setSavingFavorite] = useState(false);
+  const pendingFavoriteMixId = useRef<string | null>(null);
   const [draftGains, setDraftGains] = useState<Record<StemKey, number>>({
     vocals: 0,
     drums: 0,
     bass: 0,
     other: 0,
   });
+  const [draftEq, setDraftEq] = useState<EqMap>(() => createZeroEqMap());
+  const [originalPanning, setOriginalPanning] = useState(() => copyPanControls());
+  const [draftPanning, setDraftPanning] = useState(() => copyPanControls());
 
   // Bootstrap API metadata + restore auth session if token stored
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
       try {
-        const [h, m, p] = await Promise.all([
+        const [h, m, eqM, panM, p] = await Promise.all([
           fetchHealth(),
           fetchModels(),
+          fetchEqModels().catch(() => [] as ModelInfo[]),
+          fetchPanModels().catch(() => [] as ModelInfo[]),
           fetchPresets(),
         ]);
         if (cancelled) return;
         setHealth(h);
         setModels(m);
         if (m.length > 0) setSelectedModelId(m[0].id);
+        setEqModels(eqM);
+        setPanModels(panM);
+        if (eqM.length > 0) {
+          setSelectedEqModelId(eqM[0].id);
+        }
         setPresetPrompts(p.prompts);
         setPromptRecipes(p.prompt_recipes ?? []);
         setDemoTracks(p.demo_tracks ?? []);
@@ -197,11 +245,84 @@ export default function App() {
     };
   }, [stems.vocals, stems.drums, stems.bass, stems.other]);
 
+  const pendingSeparationId =
+    separation?.status === "queued" || separation?.status === "processing"
+      ? separation.separation_id
+      : null;
+
+  const acceptSeparation = useCallback((job: SeparationJob) => {
+    setSeparation(job);
+    setSeparationError(job.error);
+    if (job.status === "ready") {
+      setSeparatedEdits({});
+      setSourceMode("separated");
+      setCustomTrackTitle(null);
+      setFormError(null);
+    }
+  }, [setSourceMode]);
+
+  useEffect(() => {
+    if (!pendingSeparationId) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function poll(id: string) {
+      try {
+        const job = await fetchSeparation(id, controller.signal);
+        if (controller.signal.aborted) return;
+        acceptSeparation(job);
+        if (job.status === "queued" || job.status === "processing") {
+          timer = window.setTimeout(() => void poll(id), 1000);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 410) {
+          setSeparation(null);
+          setSeparationError(err.message);
+          return;
+        }
+        setSeparationError("Status pemisahan belum terbaca. Mencoba lagi…");
+        timer = window.setTimeout(() => void poll(id), 3000);
+      }
+    }
+    timer = window.setTimeout(() => void poll(pendingSeparationId), 500);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [pendingSeparationId, acceptSeparation]);
+
+  const separationBusy = startingSeparation || Boolean(pendingSeparationId);
+
+  function handleSongChange(file: File | null) {
+    if (separationBusy || isSubmitting) return;
+    setSongFile(file);
+    setSeparation(null);
+    setSeparatedEdits({});
+    if (mixSourceMode === "separated") setMixSourceMode("upload");
+    setFormError(null);
+    setCustomTrackTitle(null);
+    setSeparationError(null);
+  }
+
+  async function handleSeparateSong() {
+    if (!songFile || separationBusy || isSubmitting || separation?.status === "ready") return;
+    setStartingSeparation(true);
+    setSeparationError(null);
+    try {
+      const job = await createSeparation(songFile);
+      acceptSeparation(job);
+    } catch (err) {
+      setSeparationError(err instanceof Error ? err.message : "Pemisahan stem gagal.");
+    } finally {
+      setStartingSeparation(false);
+    }
+  }
+
   const activeDemoTrack = demoTracks.find((t) => t.name === selectedDemoSong);
-  const trackDurationSec =
-    sourceMode === "demo"
-      ? Math.max(8, Math.round(activeDemoTrack?.duration_sec ?? 180))
-      : Math.max(8, uploadedDurationSec);
+  const splitSource = sourceMode === "song" || sourceMode === "separated";
+  const trackDurationSec = Math.max(8, Math.round(sourceMode === "demo"
+    ? activeDemoTrack?.duration_sec ?? 180
+    : splitSource ? separation?.duration_sec ?? 60 : uploadedDurationSec));
 
   // Keep manual segments within bounds whenever active track duration changes
   useEffect(() => {
@@ -221,6 +342,10 @@ export default function App() {
 
   function handleStemChange(stem: StemKey, file: File | null) {
     setFormError(null);
+    if (sourceMode === "separated") {
+      setSeparatedEdits((prev) => ({ ...prev, [stem]: file }));
+      return;
+    }
     setStems((prev) => {
       const next = { ...prev };
       if (file) {
@@ -257,23 +382,28 @@ export default function App() {
   }
 
   const activeModelObj = models.find((m) => m.id === selectedModelId);
-  const trackTitle =
+  const defaultTrackTitle =
     sourceMode === "demo" && selectedDemoSong
       ? selectedDemoSong
-      : stems.vocals
-        ? stems.vocals.name.replace(/\.[^.]+$/, "")
+      : (splitSource ? songFile : stems.vocals)
+        ? "mixture"
         : "Studio Gain Staging Mix";
+  const trackTitle = customTrackTitle ?? defaultTrackTitle;
 
   const stemsReady =
     sourceMode === "demo"
       ? Boolean(selectedDemoSong)
-      : STEM_ORDER.every((s) => Boolean(stems[s]));
+      : sourceMode === "separated"
+        ? separation?.status === "ready" && STEM_ORDER.every((stem) => separatedEdits[stem] !== null)
+        : sourceMode === "upload" && STEM_ORDER.every((s) => Boolean(stems[s]));
   const canSubmit = stemsReady && prompt.trim().length > 0 && health !== null;
 
   async function handleSubmitMix() {
     setFormError(null);
     if (!stemsReady) {
-      setFormError("Lengkapi seluruh 4 stem audio sebelum memproses.");
+      setFormError(sourceMode === "song"
+        ? "Pisahkan lagu terlebih dahulu."
+        : "Lengkapi seluruh 4 stem audio sebelum memproses.");
       return;
     }
     if (!prompt.trim()) {
@@ -300,18 +430,35 @@ export default function App() {
         maxRenderDurationSec,
         enableLimiter,
         targetPeakDbfs,
+        enableEq,
+        eqModelId: selectedEqModelId,
+        eqAutoToneGamma,
+        enablePan,
+        panModelId,
+        panMode,
         demoSong: sourceMode === "demo" ? selectedDemoSong : null,
+        separationId: sourceMode === "separated" ? separation?.separation_id : undefined,
         trackTitle,
-        stems: sourceMode === "upload" ? stems : undefined,
+        stems: sourceMode === "separated" ? separatedEdits : sourceMode === "upload" ? stems : undefined,
       });
       setMixResult(result);
       setDraftGains({ ...result.gains_db });
+      setDraftEq(cloneEqMap(result.eq_db));
+      setOriginalPanning(copyPanControls(result));
+      setDraftPanning(copyPanControls(result));
       if (result.saved_history_id && currentUser) {
         setCurrentUser((prev) =>
           prev ? { ...prev, mix_count: prev.mix_count + 1 } : prev
         );
       }
     } catch (err) {
+      if (sourceMode === "separated" && err instanceof ApiError && err.status === 410) {
+        setSeparation(null);
+        setMixSourceMode("upload");
+        setSourceMode("song");
+        setSeparationError(err.message);
+        return;
+      }
       setFormError(
         err instanceof Error ? err.message : "Gagal memproses audio mix."
       );
@@ -325,17 +472,32 @@ export default function App() {
     setFormError(null);
     setIsRerendering(true);
     try {
+      const hasManualEqValues = STEM_ORDER.some((stem) =>
+        (["low", "mid", "high"] as const).some(
+          (b) => Math.abs(draftEq[stem]?.[b] ?? 0) > 0.04
+        )
+      );
+      const effectiveEqEnabled = enableEq || hasManualEqValues;
       const updated = await rerenderMix(
         mixResult.mix_id,
         draftGains,
         enableLimiter,
-        targetPeakDbfs
+        targetPeakDbfs,
+        {
+          eqDb: draftEq,
+          enableEq: effectiveEqEnabled,
+          panning: mixResult.enable_pan ? draftPanning : undefined,
+        }
       );
       setMixResult((prev) =>
         prev
           ? {
               ...prev,
               gains_db: updated.gains_db,
+              enable_eq: updated.enable_eq,
+              eq_db: updated.eq_db,
+              pans: updated.pans,
+              widths: updated.widths,
               enable_limiter: updated.enable_limiter,
               target_peak_dbfs: updated.target_peak_dbfs,
               metrics: updated.metrics,
@@ -344,6 +506,8 @@ export default function App() {
           : prev
       );
       setDraftGains({ ...updated.gains_db });
+      setDraftEq(cloneEqMap(updated.eq_db));
+      setDraftPanning(copyPanControls(updated));
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : "Gagal merender ulang fader manual."
@@ -353,9 +517,82 @@ export default function App() {
     }
   }
 
+  async function handleLibraryFavorite(id: number, favorite: boolean) {
+    const item = await setLibraryFavorite(id, favorite);
+    setMixResult((mix) => mix?.saved_history_id === id ? { ...mix, is_favorite: item.is_favorite } : mix);
+    return item;
+  }
+
+  async function savePlayerFavorite(mix: MixResponse, user: UserPublic, favorite: boolean) {
+    setSavingFavorite(true);
+    setFormError(null);
+    try {
+      if (mix.saved_history_id !== null && mix.saved_history_owner_id === user.id) {
+        await handleLibraryFavorite(mix.saved_history_id, favorite);
+      } else if (mix.guest_save_token) {
+        const item = await saveGuestFavorite(mix.mix_id, mix.guest_save_token);
+        setMixResult((current) => current?.mix_id === mix.mix_id ? {
+          ...current,
+          saved_history_id: item.id,
+          saved_history_owner_id: item.user_id,
+          is_favorite: item.is_favorite,
+          guest_save_token: null,
+        } : current);
+        setCurrentUser((current) =>
+          current?.id === user.id ? { ...current, mix_count: current.mix_count + 1 } : current
+        );
+      } else {
+        setFormError("Mix ini tersimpan di akun lain.");
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Gagal memperbarui Favorites.");
+    } finally {
+      setSavingFavorite(false);
+    }
+  }
+
+  function handlePlayerFavorite() {
+    if (!mixResult || savingFavorite) return;
+    if (!currentUser) {
+      pendingFavoriteMixId.current = mixResult.mix_id;
+      handleTabChange("profile");
+      return;
+    }
+    void savePlayerFavorite(mixResult, currentUser, !mixResult.is_favorite);
+  }
+
+  function handleAuthSuccess(user: UserPublic) {
+    setCurrentUser(user);
+    const pendingMix = pendingFavoriteMixId.current;
+    pendingFavoriteMixId.current = null;
+    if (mixResult && mixResult.mix_id === pendingMix) {
+      handleTabChange("home");
+      void savePlayerFavorite(mixResult, user, true);
+    }
+  }
+
+  function handleDraftEqChange(stem: StemKey, band: EqBandKey, gainDb: number) {
+    setDraftEq((prev) => ({
+      ...prev,
+      [stem]: {
+        ...prev[stem],
+        [band]: gainDb,
+      },
+    }));
+  }
+
   function handleResetToAI() {
     if (!mixResult) return;
     setDraftGains({ ...mixResult.ai_gains_db });
+    setDraftEq(cloneEqMap(mixResult.ai_eq_db));
+    setDraftPanning(copyPanControls(originalPanning));
+  }
+
+  function handleDraftPanChange(control: keyof PanControls, stem: StemKey, value: number) {
+    setDraftPanning((prev) => ({
+      ...prev,
+      [control]: { ...prev[control], [stem]: value },
+    }));
   }
 
   function handleTabChange(nextTab: PageTab) {
@@ -371,6 +608,7 @@ export default function App() {
   function handleOpenTrackFromExplore(songName: string) {
     setSourceMode("demo");
     setSelectedDemoSong(songName);
+    setCustomTrackTitle(null);
     handleTabChange("home");
   }
 
@@ -384,6 +622,7 @@ export default function App() {
     if (item.demo_song && demoTracks.some((t) => t.name === item.demo_song)) {
       setSourceMode("demo");
       setSelectedDemoSong(item.demo_song);
+      setCustomTrackTitle(null);
     }
     if (
       item.analysis_mode === "auto_active" ||
@@ -412,6 +651,16 @@ export default function App() {
     if (models.some((m) => m.id === item.model_id)) {
       setSelectedModelId(item.model_id);
     }
+    setEnableEq(item.enable_eq ?? false);
+    setEnablePan(Boolean(item.pan_model_id));
+    setPanModelId(panModels.find((model) => model.id === item.pan_model_id)?.id ?? "dsp");
+    setPanMode(item.pan_mode ?? "prompt_only");
+    const savedEqModel = eqModels.find(
+      (m) => m.id === item.eq_model_used || m.label === item.eq_model_used ||
+        (m.encoder && `eq_probe_${m.encoder}` === item.eq_model_used)
+    );
+    setSelectedEqModelId(savedEqModel?.id ?? eqModels[0]?.id ?? "auto");
+    setDraftEq(cloneEqMap(item.eq_db));
     handleTabChange("home");
   }
 
@@ -631,7 +880,13 @@ export default function App() {
               <div className="flex flex-col gap-6 lg:col-span-5">
                 <AudioABPlayer
                   mix={mixResult}
+                  favorite={Boolean(currentUser && mixResult?.saved_history_owner_id === currentUser.id && mixResult.is_favorite)}
+                  savingFavorite={savingFavorite}
+                  onToggleFavorite={handlePlayerFavorite}
                   trackTitle={trackTitle}
+                  onTrackTitleChange={(next) =>
+                    setCustomTrackTitle(next.trim().length > 0 ? next.trim() : null)
+                  }
                   activeModelLabel={activeModelObj?.label ?? "AST + IndoBERT"}
                   isDark={isDark}
                 />
@@ -641,6 +896,20 @@ export default function App() {
                   onEnableLimiterChange={setEnableLimiter}
                   targetPeakDbfs={targetPeakDbfs}
                   onTargetPeakDbfsChange={setTargetPeakDbfs}
+                  enableEq={enableEq}
+                  onEnableEqChange={setEnableEq}
+                  eqModels={eqModels}
+                  selectedEqModelId={selectedEqModelId}
+                  onSelectEqModel={setSelectedEqModelId}
+                  eqAutoToneGamma={eqAutoToneGamma}
+                  onEqAutoToneGammaChange={setEqAutoToneGamma}
+                  enablePan={enablePan}
+                  onEnablePanChange={setEnablePan}
+                  panModels={panModels}
+                  panModelId={panModelId}
+                  onPanModelChange={setPanModelId}
+                  panMode={panMode}
+                  onPanModeChange={setPanMode}
                   analysisMode={analysisMode}
                   onAnalysisModeChange={(mode) => {
                     setAnalysisMode(mode);
@@ -665,15 +934,39 @@ export default function App() {
                   selectedModelId={selectedModelId}
                   onSelectModel={setSelectedModelId}
                   sourceMode={sourceMode}
-                  onSourceModeChange={setSourceMode}
-                  stems={stems}
+                  mixSourceMode={mixSourceMode}
+                  onSourceModeChange={(mode) => {
+                    setSourceMode(mode);
+                    setCustomTrackTitle(null);
+                    setFormError(null);
+                  }}
+                  songFile={songFile}
+                  onSongChange={handleSongChange}
+                  onSeparateSong={handleSeparateSong}
+                  separationAvailable={Boolean(health?.separation_available)}
+                  separationStatus={separation?.status}
+                  separatedId={separation?.status === "ready" ? separation.separation_id : undefined}
+                  separatedSizes={separation?.stem_sizes_bytes}
+                  separationBusy={separationBusy}
+                  separationError={separationError}
+                  stems={mixSourceMode === "separated" ? separatedEdits : stems}
                   onStemChange={handleStemChange}
                   onBatchDrop={handleBatchDrop}
-                  onClearAllStems={() => setStems({})}
+                  onClearAllStems={() => {
+                    if (sourceMode === "separated") {
+                      setSeparation(null);
+                      setSourceMode("upload");
+                    }
+                    setStems({});
+                    setCustomTrackTitle(null);
+                    setFormError(null);
+                  }}
                   demoSongs={demoSongs}
                   selectedDemoSong={selectedDemoSong}
-                  onSelectDemoSong={setSelectedDemoSong}
-                  mixResult={mixResult}
+                  onSelectDemoSong={(song) => {
+                    setSelectedDemoSong(song);
+                    setCustomTrackTitle(null);
+                  }}
                   isSubmitting={isSubmitting}
                   canSubmit={canSubmit}
                   onSubmit={handleSubmitMix}
@@ -685,6 +978,13 @@ export default function App() {
                   onDraftGainChange={(stem, value) =>
                     setDraftGains((prev) => ({ ...prev, [stem]: value }))
                   }
+                  enableEq={enableEq}
+                  draftEq={draftEq}
+                  onDraftEqChange={handleDraftEqChange}
+                  panModelLabel={panModels.find((model) => model.id === mixResult?.pan_model_id)?.label ?? "DSP"}
+                  draftPanning={draftPanning}
+                  originalPanning={originalPanning}
+                  onDraftPanChange={handleDraftPanChange}
                   onResetToAI={handleResetToAI}
                   onApplyManualGains={handleApplyManualGains}
                   isRerendering={isRerendering}
@@ -714,13 +1014,14 @@ export default function App() {
               currentUser={currentUser}
               onGoToProfile={() => handleTabChange("profile")}
               onLoadHistoryToStudio={handleLoadHistoryToStudio}
+              onFavoriteChange={handleLibraryFavorite}
             />
           )}
 
           {activeTab === "profile" && (
             <ProfilePage
               currentUser={currentUser}
-              onAuthSuccess={(user) => setCurrentUser(user)}
+              onAuthSuccess={handleAuthSuccess}
               onLogout={handleLogout}
             />
           )}

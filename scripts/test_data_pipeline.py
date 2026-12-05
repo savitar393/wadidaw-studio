@@ -42,11 +42,15 @@ class MusdbDataPipelineTests(unittest.TestCase):
     def test_split_manifest_counts_and_disjoint_artists(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out_path = Path(tmp) / "musdb18hq_v1.json"
-            manifest = create_musdb_split_manifest(
-                musdb_root=MUSDB_ROOT,
-                output_path=out_path,
-                seed=2026,
-            )
+            if MUSDB_ROOT.is_dir():
+                manifest = create_musdb_split_manifest(
+                    musdb_root=MUSDB_ROOT,
+                    output_path=out_path,
+                    seed=2026,
+                )
+            else:
+                from wadidaw.data.musdb import load_split_manifest
+                manifest = load_split_manifest()
             validate_split_manifest(manifest)
             splits = manifest["splits"]
             self.assertEqual(len(splits["train"]), 80)
@@ -157,6 +161,7 @@ class MusdbDataPipelineTests(unittest.TestCase):
         grams = compute_band_grams_16k(stems_16k)
         self.assertEqual(grams.shape, (8, 4, 4))
 
+    @unittest.skipUnless(MUSDB_ROOT.is_dir(), "Requires local MUSDB18-HQ WAV files")
     def test_end_to_end_song_cache_dataset_and_stereo_render(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

@@ -459,6 +459,120 @@ class TestEQStage1(unittest.TestCase):
             src = "".join(cell["source"])
             compile(src, f"{nb_path.name}:cell_{idx}", "exec")
 
+    def test_fastapi_eq_endpoints_and_registry_isolation(self) -> None:
+        import io
+        import soundfile as sf
+        from fastapi.testclient import TestClient
+        from wadidaw.api.db import AppDatabase
+        from wadidaw.api.main import create_app
+        from wadidaw.api.service import MixSessionStore, ModelRegistry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            prod_dir = tmp_dir / "prod"
+            (prod_dir / "gain" / "ast").mkdir(parents=True, exist_ok=True)
+            (prod_dir / "eq" / "spectral_cnn").mkdir(parents=True, exist_ok=True)
+            # Placeholder checkpoint files to verify strict Gain vs EQ registry discovery isolation
+            (prod_dir / "gain" / "ast" / "ast_indobert_prod_best.pt").write_bytes(b"stub")
+            (prod_dir / "eq" / "spectral_cnn" / "spectral_cnn_indobert_eq_best.pt").write_bytes(b"stub")
+            (prod_dir / "eq" / "spectral_cnn" / "spectral_cnn_indobert_eq_v2_resume.pt").write_bytes(b"stub")
+
+            registry = ModelRegistry(
+                production_dir=prod_dir,
+                experiments_dir=tmp_dir / "exp",
+                legacy_dir=tmp_dir / "legacy",
+            )
+            gain_ids = [m.id for m in registry.list_models()]
+            eq_ids = [m.id for m in registry.list_eq_models()]
+            self.assertIn("production:ast_indobert_prod_best", gain_ids)
+            self.assertTrue(all("eq" not in mid for mid in gain_ids))
+            self.assertIn("production_eq:spectral_cnn_indobert_eq_best", eq_ids)
+            self.assertTrue(all("resume" not in mid for mid in eq_ids))
+
+            store = MixSessionStore(max_sessions=4, ttl_seconds=60.0)
+            db = AppDatabase(tmp_dir / "eq_api_test.db")
+            app = create_app(
+                registry=registry,
+                session_store=store,
+                database=db,
+                musdb_root=tmp_dir / "empty_musdb",
+                preload_model=False,
+            )
+
+            rng = np.random.default_rng(17)
+            wav_bytes = {}
+            for name in ("vocals", "drums", "bass", "other"):
+                buf = io.BytesIO()
+                sf.write(buf, rng.normal(0.0, 0.08, size=(16000 * 2, 2)).astype(np.float32), 16000, format="WAV")
+                wav_bytes[name] = buf.getvalue()
+
+            with TestClient(app) as client:
+                eq_resp = client.get("/api/eq-models")
+                self.assertEqual(eq_resp.status_code, 200)
+                self.assertGreaterEqual(len(eq_resp.json()), 2)
+
+                files = {k: (f"{k}.wav", v, "audio/wav") for k, v in wav_bytes.items()}
+                mix_resp = client.post(
+                    "/api/mix",
+                    data={
+                        "prompt": "vokal paling menonjol dan hangat, bass tidak mendem",
+                        "model_id": "dsp_fallback",
+                        "enable_eq": "true",
+                        "eq_model_id": "eq_rule_fallback",
+                        "eq_auto_tone_gamma": "0.4",
+                    },
+                    files=files,
+                )
+                self.assertEqual(mix_resp.status_code, 200, mix_resp.text)
+                body = mix_resp.json()
+                self.assertTrue(body["enable_eq"])
+                self.assertEqual(body["eq_model_used"], "eq_rule_fallback")
+                self.assertGreater(body["eq_db"]["vocals"]["low"], 1.5)
+                self.assertLess(body["eq_db"]["bass"]["low"], -1.5)
+
+                # Manual 3-band EQ rerender
+                manual_eq = {
+                    "vocals": {"low": -2.0, "mid": 1.0, "high": 3.0},
+                    "drums": {"low": 1.0, "mid": 0.0, "high": 1.5},
+                    "bass": {"low": 2.5, "mid": -1.0, "high": -2.0},
+                    "other": {"low": 0.0, "mid": 0.0, "high": 0.0},
+                }
+                rr = client.post(
+                    f"/api/mix/{body['mix_id']}/rerender",
+                    json={
+                        "gains_db": body["gains_db"],
+                        "eq_db": manual_eq,
+                        "enable_eq": True,
+                        "enable_limiter": True,
+                        "target_peak_dbfs": -1.0,
+                    },
+                )
+                self.assertEqual(rr.status_code, 200, rr.text)
+                rr_body = rr.json()
+                self.assertTrue(rr_body["enable_eq"])
+                self.assertAlmostEqual(rr_body["eq_db"]["vocals"]["high"], 3.0, places=2)
+                self.assertEqual(rr_body["version"], 2)
+
+                # Custom download filename + header sanitization check
+                dl_resp = client.get(
+                    f"/api/mix/{body['mix_id']}/audio",
+                    params={"variant": "mixed", "download": "true", "filename": "Lagu Keren - Final"},
+                )
+                self.assertEqual(dl_resp.status_code, 200)
+                cd = dl_resp.headers.get("content-disposition", "")
+                self.assertIn('filename="Lagu Keren - Final.wav"', cd)
+
+                unsafe_resp = client.get(
+                    f"/api/mix/{body['mix_id']}/audio",
+                    params={"variant": "mixed", "download": "true", "filename": '../../evil"\r\nname.wav'},
+                )
+                self.assertEqual(unsafe_resp.status_code, 200)
+                unsafe_cd = unsafe_resp.headers.get("content-disposition", "")
+                self.assertNotIn("/", unsafe_cd)
+                self.assertNotIn("\r", unsafe_cd)
+                self.assertNotIn("\n", unsafe_cd)
+                self.assertIn(".wav", unsafe_cd)
+
 
 if __name__ == "__main__":
     unittest.main()

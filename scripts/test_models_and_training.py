@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -71,6 +72,20 @@ class MultimodalModelsAndTrainingTests(unittest.TestCase):
         self.active_mask[2, 0] = False  # Test silent stem masking on sample 2
 
     def test_all_registered_models_forward_and_backward(self) -> None:
+        from transformers import BertConfig, BertModel
+
+        from scripts.test_pan_stage3 import tiny_bert
+        from wadidaw.models.text_encoder import get_text_embed_dim
+
+        # Exercise the IndoBERT backend on a small local model with the same output width.
+        assets = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tiny_bert(assets)
+        model_dir = assets / "indobert"
+        config = BertConfig.from_pretrained(model_dir)
+        config.hidden_size = get_text_embed_dim("indobert")
+        BertModel(config).save_pretrained(model_dir)
+        self.enterContext(patch("wadidaw.models.text_encoder.INDOBERT_MODEL_NAME", str(model_dir)))
+
         inputs = {
             "audio": self.audio,
             "openl3": torch.randn(self.batch_size, 4, 80, 512),

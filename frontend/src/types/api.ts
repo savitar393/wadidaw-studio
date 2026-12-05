@@ -1,6 +1,52 @@
 export type StemKey = "vocals" | "drums" | "bass" | "other";
+export type EqBandKey = "low" | "mid" | "high";
+export type PanMode = "prompt_only" | "auto_balance";
+export type PanControls = {
+  pans: Record<StemKey, number>;
+  widths: Record<StemKey, number>;
+};
+
+export const PAN_MODE_LABELS: Record<PanMode, string> = {
+  prompt_only: "Prompt-Only",
+  auto_balance: "Auto-Balance",
+};
 
 export const STEM_ORDER: readonly StemKey[] = ["vocals", "drums", "bass", "other"] as const;
+export const EQ_BAND_ORDER: readonly EqBandKey[] = ["low", "mid", "high"] as const;
+
+export function copyPanControls(controls?: Partial<PanControls>): PanControls {
+  const pans = { vocals: 0, drums: 0, bass: 0, other: 0 };
+  const widths = { vocals: 1, drums: 1, bass: 1, other: 1 };
+  return { pans: { ...pans, ...controls?.pans }, widths: { ...widths, ...controls?.widths } };
+}
+
+export const EQ_BAND_META: Record<EqBandKey, { label: string; shortLabel: string; freqLabel: string }> = {
+  low: { label: "Low", shortLabel: "L", freqLabel: "200 Hz" },
+  mid: { label: "Mid", shortLabel: "M", freqLabel: "1 kHz" },
+  high: { label: "High", shortLabel: "H", freqLabel: "3.5 kHz" },
+};
+
+export type EqStemBands = Record<EqBandKey, number>;
+export type EqMap = Record<StemKey, EqStemBands>;
+
+export function createZeroEqMap(): EqMap {
+  return {
+    vocals: { low: 0, mid: 0, high: 0 },
+    drums: { low: 0, mid: 0, high: 0 },
+    bass: { low: 0, mid: 0, high: 0 },
+    other: { low: 0, mid: 0, high: 0 },
+  };
+}
+
+export function cloneEqMap(src?: EqMap | null): EqMap {
+  if (!src) return createZeroEqMap();
+  return {
+    vocals: { low: src.vocals?.low ?? 0, mid: src.vocals?.mid ?? 0, high: src.vocals?.high ?? 0 },
+    drums: { low: src.drums?.low ?? 0, mid: src.drums?.mid ?? 0, high: src.drums?.high ?? 0 },
+    bass: { low: src.bass?.low ?? 0, mid: src.bass?.mid ?? 0, high: src.bass?.high ?? 0 },
+    other: { low: src.other?.low ?? 0, mid: src.other?.mid ?? 0, high: src.other?.high ?? 0 },
+  };
+}
 
 export const STEM_META: Record<
   StemKey,
@@ -45,10 +91,20 @@ export interface ManualInterval {
 export interface ModelInfo {
   id: string;
   label: string;
-  kind: "encoder_probe" | "legacy_fusion" | "dsp_fallback";
+  kind: "encoder_probe" | "legacy_fusion" | "dsp_fallback" | "eq_probe" | "eq_rule_fallback" | "pan_rule" | "pan_probe";
   encoder: string | null;
   path: string | null;
   is_default: boolean;
+}
+
+export type SourceMode = "upload" | "song" | "separated" | "demo";
+
+export interface SeparationJob {
+  separation_id: string;
+  status: "queued" | "processing" | "ready" | "failed";
+  duration_sec: number;
+  error: string | null;
+  stem_sizes_bytes?: Partial<Record<StemKey, number>>;
 }
 
 export interface HealthResponse {
@@ -59,6 +115,7 @@ export interface HealthResponse {
   active_model_kind: string;
   available_models_count: number;
   musdb_demo_available: boolean;
+  separation_available?: boolean;
 }
 
 export interface DemoTrackInfo {
@@ -92,13 +149,24 @@ export interface AudioSafetyMetrics {
   limiter_gain_reduction_db: number;
 }
 
-export interface MixResponse {
+export interface MixResponse extends PanControls {
   mix_id: string;
   model_id: string;
   model_used: string;
   prompt: string;
   gains_db: Record<StemKey, number>;
   ai_gains_db: Record<StemKey, number>;
+  enable_pan: boolean;
+  pan_model_id: string | null;
+  pan_mode: PanMode;
+  enable_eq: boolean;
+  eq_model_id: string | null;
+  eq_model_used: string | null;
+  eq_auto_tone_gamma: number;
+  eq_db: EqMap | null;
+  ai_eq_db: EqMap | null;
+  eq_tau_pred_db: EqMap | null;
+  eq_band_profile_pred_db: EqMap | null;
   loudness_measured_db: Record<StemKey, number>;
   loudness_pred_db: Record<StemKey, number> | null;
   balance_pred_db: Record<StemKey, number> | null;
@@ -114,11 +182,16 @@ export interface MixResponse {
   mixed_audio_url: string;
   original_audio_url: string;
   saved_history_id: number | null;
+  saved_history_owner_id: number | null;
+  guest_save_token: string | null;
+  is_favorite: boolean;
 }
 
-export interface RerenderResponse {
+export interface RerenderResponse extends PanControls {
   mix_id: string;
   gains_db: Record<StemKey, number>;
+  enable_eq: boolean;
+  eq_db: EqMap | null;
   enable_limiter: boolean;
   target_peak_dbfs: number;
   metrics: AudioSafetyMetrics;
@@ -148,6 +221,7 @@ export interface MixHistoryItem {
   owner_name: string;
   owner_email: string;
   track_title: string;
+  is_favorite: boolean;
   source_mode: string;
   demo_song: string | null;
   prompt: string;
@@ -156,6 +230,11 @@ export interface MixHistoryItem {
   analysis_mode: string;
   analysis_windows_sec: number[];
   gains_db: Record<StemKey, number>;
+  enable_eq?: boolean;
+  eq_model_used?: string | null;
+  pan_model_id?: string | null;
+  pan_mode?: PanMode;
+  eq_db?: EqMap | null;
   metrics: AudioSafetyMetrics;
   duration_sec: number;
   latency_ms: number;
