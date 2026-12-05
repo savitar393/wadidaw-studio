@@ -36,7 +36,8 @@ jobs:
 
       - name: Build frontend and runtime image
         run: |
-          docker build --tag wadidaw-runtime \
+          # Publish the single-platform image manifest that GHCR accepts.
+          docker build --provenance=false --tag wadidaw-runtime \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" .
 
