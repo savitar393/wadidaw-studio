@@ -1,5 +1,5 @@
 {
-  "recommendation": "Tinjau untuk produksi",
+  "recommendation": "Pertahankan pretrained resmi Meta (955717e8)",
   "best_epoch": 3,
   "test_tracks": 50,
   "coverage": {
@@ -35,5 +35,8 @@
       "candidate": 8.816833854386092,
       "delta_dB": 0.023948396915294268
     }
-  }
+  },
+  "selected_weights": "pretrained",
+  "selected_checkpoint": "official_meta_htdemucs_955717e8",
+  "notes": "Fine-tuning v1 menurunkan SDR drums sebesar -0.143 dB pada 50 lagu test, dan fine-tuning v2 (EMA + augmentasi Demucs + hybrid L1/STFT) hanya menghasilkan +0.001 dB di validation Epoch 1 lalu overfit di Epoch 2-6. Bobot produksi dikunci ke pretrained resmi Meta 955717e8 (rata-rata 8.793 dB, drums 10.047 dB)."
 }

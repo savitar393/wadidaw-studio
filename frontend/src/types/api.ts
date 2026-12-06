@@ -80,7 +80,81 @@ export const STEM_META: Record<
 
 export type AnalysisMode = "auto_active" | "full_sliding" | "manual";
 export type UserRole = "user" | "admin";
+export type AvatarColor = "cobalt" | "indigo" | "emerald" | "rose" | "amber" | "violet";
+export type ConnectionKind = "mutuals" | "followers" | "following";
+export type CreatorScope = "all" | "mutuals" | "following" | "followers";
+export type PostVisibility = "public" | "mutuals";
+export type FeedTab = "for_you" | "following" | "saved";
+export type UserPostsKind = "published" | "liked";
 export type PageTab = "home" | "explore" | "library" | "profile";
+export type FeedbackTargetType = "mix" | "split";
+export type FeedbackRating = -1 | 0 | 1;
+
+export const AVATAR_GRADIENTS: Record<AvatarColor, string> = {
+  cobalt: "radial-gradient(circle at 30% 30%, #93c5fd 0%, #2563eb 48%, #1348d8 95%)",
+  indigo: "radial-gradient(circle at 30% 30%, #a5b4fc 0%, #4f46e5 50%, #312e81 95%)",
+  emerald: "radial-gradient(circle at 30% 30%, #6ee7b7 0%, #059669 50%, #065f46 95%)",
+  rose: "radial-gradient(circle at 30% 30%, #fda4af 0%, #e11d48 50%, #9f1239 95%)",
+  amber: "radial-gradient(circle at 30% 30%, #fcd34d 0%, #d97706 50%, #92400e 95%)",
+  violet: "radial-gradient(circle at 30% 30%, #d8b4fe 0%, #7c3aed 50%, #4c1d95 95%)",
+};
+
+export const AVATAR_COLOR_OPTIONS: readonly { id: AvatarColor; label: string }[] = [
+  { id: "cobalt", label: "Cobalt" },
+  { id: "indigo", label: "Indigo" },
+  { id: "emerald", label: "Emerald" },
+  { id: "rose", label: "Rose" },
+  { id: "amber", label: "Amber" },
+  { id: "violet", label: "Violet" },
+] as const;
+
+export const MIX_STYLE_PRESETS: readonly string[] = [
+  "Pop",
+  "Vocal-Forward",
+  "Lo-Fi",
+  "Rock",
+  "Acoustic",
+  "Electronic",
+  "Indie",
+  "Hip-Hop",
+] as const;
+
+export interface FeedbackResponse {
+  target_type: FeedbackTargetType;
+  target_id: string;
+  rating: FeedbackRating;
+  history_id: number | null;
+  updated_at: number;
+}
+
+export interface StudioNotification {
+  id: string;
+  serverId?: number;
+  title: string;
+  detail: string;
+  kind: "info" | "success" | "warning" | "follow" | "mutual" | "like" | "save";
+  actorUsername?: string | null;
+  actorDisplayName?: string | null;
+  actorAvatarUrl?: string | null;
+  actorAvatarColor?: AvatarColor;
+  postId?: number | null;
+  createdAt: number;
+  read: boolean;
+}
+
+export interface ServerNotificationItem {
+  id: number;
+  kind: "follow" | "mutual" | "like" | "save" | "system";
+  title: string;
+  detail: string;
+  actor_username: string | null;
+  actor_display_name: string | null;
+  actor_avatar_url: string | null;
+  actor_avatar_color: AvatarColor;
+  post_id: number | null;
+  is_read: boolean;
+  created_at: number;
+}
 
 export interface ManualInterval {
   id: string;
@@ -185,6 +259,7 @@ export interface MixResponse extends PanControls {
   saved_history_owner_id: number | null;
   guest_save_token: string | null;
   is_favorite: boolean;
+  feedback_rating?: -1 | 1 | null;
 }
 
 export interface RerenderResponse extends PanControls {
@@ -203,11 +278,109 @@ export interface RerenderResponse extends PanControls {
 export interface UserPublic {
   id: number;
   email: string;
+  username: string;
   display_name: string;
+  bio: string;
+  style_tags: string[];
+  avatar_url: string | null;
+  avatar_color: AvatarColor;
   role: UserRole;
   is_active: boolean;
   created_at: number;
   mix_count: number;
+  shared_mix_count: number;
+  followers_count: number;
+  following_count: number;
+  mutuals_count: number;
+}
+
+export interface CreatorProfile {
+  id: number;
+  username: string;
+  display_name: string;
+  bio: string;
+  style_tags: string[];
+  avatar_url: string | null;
+  avatar_color: AvatarColor;
+  is_admin: boolean;
+  created_at: number;
+  mix_count: number;
+  shared_mix_count: number;
+  followers_count: number;
+  following_count: number;
+  mutuals_count: number;
+  is_following: boolean;
+  is_followed_by: boolean;
+  is_mutual: boolean;
+  is_self: boolean;
+}
+
+export interface ProfileUpdatePayload {
+  display_name?: string;
+  username?: string;
+  bio?: string;
+  style_tags?: string[];
+  avatar_color?: AvatarColor;
+}
+
+export interface SharedMixAuthor {
+  id: number;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  avatar_color: AvatarColor;
+  is_admin: boolean;
+  is_following: boolean;
+  is_followed_by: boolean;
+  is_mutual: boolean;
+  is_self: boolean;
+}
+
+export interface SharedMixPost {
+  id: number;
+  author: SharedMixAuthor;
+  title: string;
+  caption: string;
+  visibility: PostVisibility;
+  prompt: string;
+  model_used: string;
+  gains_db: Record<StemKey, number>;
+  enable_eq: boolean;
+  eq_model_used: string | null;
+  eq_db: EqMap | null;
+  enable_pan: boolean;
+  pan_model_id: string | null;
+  pan_mode: PanMode;
+  pans: Record<StemKey, number> | null;
+  widths: Record<StemKey, number> | null;
+  peaks: number[];
+  duration_sec: number;
+  sample_rate: number;
+  mixed_audio_url: string;
+  original_audio_url: string;
+  likes_count: number;
+  saves_count: number;
+  is_liked: boolean;
+  is_saved: boolean;
+  is_pinned: boolean;
+  is_owner: boolean;
+  created_at: number;
+}
+
+export interface PublishMixPayload {
+  mix_id: string;
+  title: string;
+  caption?: string;
+  visibility: PostVisibility;
+  history_id?: number | null;
+  guest_save_token?: string | null;
+}
+
+export interface UpdateSharedMixPayload {
+  title?: string;
+  caption?: string;
+  visibility?: PostVisibility;
+  is_pinned?: boolean;
 }
 
 export interface AuthResponse {
@@ -223,6 +396,7 @@ export interface MixHistoryItem {
   owner_email: string;
   track_title: string;
   is_favorite: boolean;
+  feedback_rating?: -1 | 1 | null;
   source_mode: string;
   demo_song: string | null;
   prompt: string;

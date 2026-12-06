@@ -11,6 +11,15 @@ StemKey = Literal["vocals", "drums", "bass", "other"]
 AnalysisMode = Literal["auto_active", "full_sliding", "manual"]
 PanMode = Literal["prompt_only", "auto_balance"]
 UserRole = Literal["user", "admin"]
+AvatarColor = Literal["cobalt", "indigo", "emerald", "rose", "amber", "violet"]
+ConnectionKind = Literal["mutuals", "followers", "following"]
+CreatorScope = Literal["all", "mutuals", "following", "followers"]
+NotificationKind = Literal["follow", "mutual", "like", "save", "system"]
+PostVisibility = Literal["public", "mutuals"]
+FeedTab = Literal["for_you", "following", "saved"]
+UserPostsKind = Literal["published", "liked"]
+FeedbackTargetType = Literal["mix", "split"]
+FeedbackRating = Literal[-1, 0, 1]
 
 
 class ModelInfo(BaseModel):
@@ -110,6 +119,7 @@ class MixResponse(BaseModel):
     saved_history_owner_id: int | None = None
     guest_save_token: str | None = None
     is_favorite: bool = False
+    feedback_rating: Literal[-1, 1] | None = None
 
 
 class RerenderRequest(BaseModel):
@@ -164,11 +174,134 @@ class LoginRequest(BaseModel):
 class UserPublic(BaseModel):
     id: int
     email: str
+    username: str
     display_name: str
+    bio: str = ""
+    style_tags: list[str] = Field(default_factory=list)
+    avatar_url: str | None = None
+    avatar_color: AvatarColor = "cobalt"
     role: UserRole
     is_active: bool
     created_at: float
     mix_count: int = 0
+    shared_mix_count: int = 0
+    followers_count: int = 0
+    following_count: int = 0
+    mutuals_count: int = 0
+
+
+class CreatorProfile(BaseModel):
+    """Strictly public creator identity (never exposes private email)."""
+
+    id: int
+    username: str
+    display_name: str
+    bio: str = ""
+    style_tags: list[str] = Field(default_factory=list)
+    avatar_url: str | None = None
+    avatar_color: AvatarColor = "cobalt"
+    is_admin: bool = False
+    created_at: float
+    mix_count: int = 0
+    shared_mix_count: int = 0
+    followers_count: int = 0
+    following_count: int = 0
+    mutuals_count: int = 0
+    is_following: bool = False
+    is_followed_by: bool = False
+    is_mutual: bool = False
+    is_self: bool = False
+
+
+class ProfileUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=2, max_length=60)
+    username: str | None = Field(default=None, min_length=3, max_length=26)
+    bio: str | None = Field(default=None, max_length=160)
+    style_tags: list[str] | None = Field(default=None, max_length=5)
+    avatar_color: AvatarColor | None = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class NotificationItem(BaseModel):
+    id: int
+    kind: NotificationKind
+    title: str
+    detail: str
+    actor_username: str | None = None
+    actor_display_name: str | None = None
+    actor_avatar_url: str | None = None
+    actor_avatar_color: AvatarColor = "cobalt"
+    post_id: int | None = None
+    is_read: bool = False
+    created_at: float
+
+
+class PublishMixRequest(BaseModel):
+    mix_id: str = Field(..., min_length=4, max_length=64)
+    title: str = Field(..., min_length=1, max_length=100)
+    caption: str = Field(default="", max_length=280)
+    visibility: PostVisibility = "public"
+    history_id: int | None = None
+    guest_save_token: str | None = Field(default=None, max_length=128)
+
+
+class UpdateSharedMixRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    caption: str | None = Field(default=None, max_length=280)
+    visibility: PostVisibility | None = None
+    is_pinned: bool | None = None
+
+
+class ToggleReactionRequest(BaseModel):
+    active: bool
+
+
+class SharedMixAuthor(BaseModel):
+    id: int
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    avatar_color: AvatarColor = "cobalt"
+    is_admin: bool = False
+    is_following: bool = False
+    is_followed_by: bool = False
+    is_mutual: bool = False
+    is_self: bool = False
+
+
+class SharedMixPost(BaseModel):
+    id: int
+    author: SharedMixAuthor
+    title: str
+    caption: str = ""
+    visibility: PostVisibility = "public"
+    prompt: str
+    model_used: str
+    gains_db: dict[str, float]
+    enable_eq: bool = False
+    eq_model_used: str | None = None
+    eq_db: dict[str, dict[str, float]] | None = None
+    enable_pan: bool = False
+    pan_model_id: str | None = None
+    pan_mode: PanMode = "prompt_only"
+    pans: dict[str, float] | None = None
+    widths: dict[str, float] | None = None
+    peaks: list[float] = Field(default_factory=list)
+    duration_sec: float
+    sample_rate: int
+    mixed_audio_url: str
+    original_audio_url: str
+    likes_count: int = 0
+    saves_count: int = 0
+    is_liked: bool = False
+    is_saved: bool = False
+    is_pinned: bool = False
+    is_owner: bool = False
+    created_at: float
 
 
 class AuthResponse(BaseModel):
@@ -184,6 +317,7 @@ class MixHistoryItem(BaseModel):
     owner_email: str
     track_title: str
     is_favorite: bool = False
+    feedback_rating: Literal[-1, 1] | None = None
     source_mode: str
     demo_song: str | None = None
     prompt: str
@@ -211,6 +345,24 @@ class MixFavoriteRequest(BaseModel):
 
 class GuestFavoriteRequest(BaseModel):
     token: str = Field(max_length=128)
+
+
+class FeedbackRequest(BaseModel):
+    target_type: FeedbackTargetType
+    target_id: str = Field(..., min_length=1, max_length=128)
+    rating: FeedbackRating
+    history_id: int | None = None
+    client_id: str | None = Field(default=None, max_length=128)
+    comment: str | None = Field(default=None, max_length=2000)
+    metadata: dict[str, object] | None = None
+
+
+class FeedbackResponse(BaseModel):
+    target_type: FeedbackTargetType
+    target_id: str
+    rating: FeedbackRating
+    history_id: int | None = None
+    updated_at: float
 
 
 class AdminUserUpdateRequest(BaseModel):

@@ -9,18 +9,24 @@ import {
   Play,
   Repeat,
   RotateCcw,
+  Share2,
   SkipBack,
   Volume1,
   Volume2,
 } from "lucide-react";
-import type { MixResponse } from "../types/api";
+import type { FeedbackRating, MixResponse } from "../types/api";
 import { FavoriteButton } from "./FavoriteButton";
+import { FeedbackButtons } from "./FeedbackButtons";
 
 interface AudioABPlayerProps {
   mix: MixResponse | null;
   favorite: boolean;
   savingFavorite: boolean;
   onToggleFavorite: () => void;
+  mixFeedbackRating: -1 | 1 | null;
+  savingMixFeedback: boolean;
+  onRateMix: (rating: FeedbackRating) => void;
+  onOpenShare?: () => void;
   trackTitle: string;
   onTrackTitleChange?: (nextTitle: string) => void;
   activeModelLabel: string;
@@ -52,7 +58,6 @@ const SPECTRUM_CEILING_DB = -16;
 const SPECTRUM_ATTACK_MS = 42;
 const SPECTRUM_RELEASE_MS = 135;
 const VISUAL_MORPH_MS = 280;
-const COVER_FADE = "ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none";
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -165,6 +170,10 @@ export function AudioABPlayer({
   favorite,
   savingFavorite,
   onToggleFavorite,
+  mixFeedbackRating,
+  savingMixFeedback,
+  onRateMix,
+  onOpenShare,
   trackTitle,
   onTrackTitleChange,
   activeModelLabel,
@@ -174,9 +183,7 @@ export function AudioABPlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(false);
   const [isAudioLoading, setIsAudioLoading] = useState(false);
-  const [visualizerEnabled, setVisualizerEnabled] = useState(
-    () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  const [visualizerEnabled, setVisualizerEnabled] = useState(true);
   const [volume, setVolume] = useState(0.9);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(mix?.duration_sec ?? 0);
@@ -737,6 +744,23 @@ export function AudioABPlayer({
     getLivePositionSec,
   ]);
 
+  // Draw a calm resting baseline when visualizer turns on while paused, preserving the last frame during fade-out
+  useEffect(() => {
+    const canvas = spectrumCanvasRef.current;
+    if (!canvas) return;
+    if (!spectrumLevelsRef.current) {
+      spectrumLevelsRef.current = new Float32Array(SPECTRUM_BARS);
+    }
+    const levels = spectrumLevelsRef.current;
+    if (!isPlaying && visualizerEnabled) {
+      for (let i = 0; i < levels.length; i++) {
+        const centerWeight = Math.sin((i / (levels.length - 1)) * Math.PI);
+        levels[i] = 0.06 + 0.1 * centerWeight * (0.55 + 0.45 * Math.sin(i * 0.38));
+      }
+      drawSpectrum(canvas, levels);
+    }
+  }, [visualizerEnabled, isPlaying]);
+
   useEffect(() => {
     const master = masterGainRef.current;
     const canvas = spectrumCanvasRef.current;
@@ -984,58 +1008,66 @@ export function AudioABPlayer({
 
   return (
     <section className="soft-card rounded-[28px] p-5">
-      {/* Signature Cobalt Atmospheric Sphere Artwork with Smooth Crossfade Layers */}
-      <div className="relative aspect-[1.08/1] w-full overflow-hidden rounded-[22px] border border-white/20 bg-[#08194b] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] [--cover-fade-duration:780ms]">
-        {/* Base Layer: A · Original (Deep Slate Atmosphere) */}
+      {/* Signature Cobalt Atmospheric Sphere Artwork with Smooth Crossfade & Visualizer Transitions */}
+      <div className="relative aspect-[1.08/1] w-full overflow-hidden rounded-[22px] border border-white/20 bg-[#08194b] shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]">
+        {/* Atmospheric artwork layer with subtle breathing depth when visualizer toggles */}
         <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(circle at 68% 36%, #94a3b8 0%, #475569 32%, #1e293b 64%, #091229 92%)",
-          }}
-        />
-        {/* Crossfade Overlay Layer: B · AI Mix (Signature Cobalt Atmosphere) */}
-        <div
-          className={`absolute inset-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            activeVariant === "mixed" ? "opacity-100" : "opacity-0"
+          className={`pointer-events-none absolute inset-0 transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            visualizerEnabled ? "scale-[1.06]" : "scale-100"
           }`}
-          style={{
-            background:
-              "radial-gradient(circle at 68% 36%, #93d5ff 0%, #3b82f6 28%, #1d4ed8 58%, #071645 92%), radial-gradient(circle at 22% 80%, #1d4ed8 0%, #0b246b 46%, transparent 78%)",
-          }}
-        />
-        {/* Translucent intersecting geometric orb arcs */}
-        <div
-          className="pointer-events-none absolute -top-6 -right-8 h-[68%] w-[68%] rounded-full border border-white/45 bg-white/10 backdrop-blur-[1px]"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute -bottom-16 -left-10 h-[76%] w-[76%] overflow-hidden rounded-full border border-white/35"
-          aria-hidden="true"
         >
+          {/* Base Layer: A · Original (Deep Slate Atmosphere) */}
           <div
             className="absolute inset-0"
             style={{
               background:
-                "radial-gradient(circle at 55% 32%, rgba(226,232,240,0.35) 0%, rgba(71,85,105,0.52) 64%, rgba(15,23,42,0.88) 100%)",
+                "radial-gradient(circle at 68% 36%, #94a3b8 0%, #475569 32%, #1e293b 64%, #091229 92%)",
             }}
           />
+          {/* Crossfade Overlay Layer: B · AI Mix (Signature Cobalt Atmosphere) */}
           <div
             className={`absolute inset-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               activeVariant === "mixed" ? "opacity-100" : "opacity-0"
             }`}
             style={{
               background:
-                "radial-gradient(circle at 55% 32%, rgba(210,240,255,0.45) 0%, rgba(37,99,235,0.52) 64%, rgba(7,22,69,0.88) 100%)",
+                "radial-gradient(circle at 68% 36%, #93d5ff 0%, #3b82f6 28%, #1d4ed8 58%, #071645 92%), radial-gradient(circle at 22% 80%, #1d4ed8 0%, #0b246b 46%, transparent 78%)",
             }}
           />
+          {/* Translucent intersecting geometric orb arcs */}
+          <div
+            className="pointer-events-none absolute -top-6 -right-8 h-[68%] w-[68%] rounded-full border border-white/45 bg-white/10 backdrop-blur-[1px]"
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute -bottom-16 -left-10 h-[76%] w-[76%] overflow-hidden rounded-full border border-white/35"
+            aria-hidden="true"
+          >
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  "radial-gradient(circle at 55% 32%, rgba(226,232,240,0.35) 0%, rgba(71,85,105,0.52) 64%, rgba(15,23,42,0.88) 100%)",
+              }}
+            />
+            <div
+              className={`absolute inset-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                activeVariant === "mixed" ? "opacity-100" : "opacity-0"
+              }`}
+              style={{
+                background:
+                  "radial-gradient(circle at 55% 32%, rgba(210,240,255,0.45) 0%, rgba(37,99,235,0.52) 64%, rgba(7,22,69,0.88) 100%)",
+              }}
+            />
+          </div>
+          <div className="art-grain pointer-events-none absolute inset-0" aria-hidden="true" />
         </div>
-        <div className="art-grain pointer-events-none absolute inset-0" aria-hidden="true" />
 
+        {/* Visualizer dark stage veil with smooth opacity & blur transition */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 bg-[rgba(0,0,0,0.7)] transition-opacity duration-[var(--cover-fade-duration)] ${COVER_FADE} ${
-            visualizerEnabled ? "opacity-100" : "opacity-0"
+          className={`pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_48%,rgba(6,16,44,0.58)_0%,rgba(2,6,20,0.82)_100%)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            visualizerEnabled ? "opacity-100 backdrop-blur-[2px]" : "opacity-0 backdrop-blur-0"
           }`}
         />
         <canvas
@@ -1044,9 +1076,17 @@ export function AudioABPlayer({
           width={720}
           height={200}
           aria-hidden="true"
-          style={{ filter: activeVariant === "mixed" ? "saturate(1) brightness(1)" : "saturate(0.18) brightness(0.88)" }}
-          className={`pointer-events-none absolute top-[46%] left-[7%] h-[40%] w-[86%] -translate-y-1/2 transition-[opacity,filter] duration-[var(--cover-fade-duration),440ms] ${COVER_FADE} ${
-            visualizerEnabled ? "opacity-100" : "opacity-0"
+          style={{
+            filter: visualizerEnabled
+              ? activeVariant === "mixed"
+                ? "saturate(1) brightness(1) blur(0px)"
+                : "saturate(0.18) brightness(0.88) blur(0px)"
+              : "saturate(0.6) brightness(0.85) blur(5px)",
+          }}
+          className={`pointer-events-none absolute top-[47%] left-[7%] h-[40%] w-[86%] origin-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            visualizerEnabled
+              ? "-translate-y-1/2 scale-x-100 scale-y-100 opacity-100"
+              : "-translate-y-1/2 scale-x-95 scale-y-[0.14] opacity-0"
           }`}
         />
 
@@ -1075,15 +1115,22 @@ export function AudioABPlayer({
                 aria-label="Audio visualizer"
                 aria-controls="audio-spectrum"
                 aria-pressed={visualizerEnabled}
-                title={visualizerEnabled ? "Matikan visualizer" : "Nyalakan visualizer"}
+                data-tip={visualizerEnabled ? "Matikan visualizer" : "Nyalakan visualizer"}
+                data-tip-pos="bottom"
+                data-tip-align="right"
                 onClick={() => setVisualizerEnabled((enabled) => !enabled)}
-                className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border shadow-xs backdrop-blur-md transition-colors focus-visible:ring-2 focus-visible:ring-white/90 focus-visible:outline-none ${
+                className={`relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full border backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-105 active:scale-90 focus-visible:ring-2 focus-visible:ring-white/90 focus-visible:outline-none ${
                   visualizerEnabled
-                    ? "border-sky-100/70 bg-sky-100 text-[#143780] hover:bg-white"
-                    : "border-white/25 bg-black/25 text-white/85 hover:bg-black/45 hover:text-white"
+                    ? "border-sky-100/80 bg-sky-100 text-[#143780] shadow-[0_0_16px_rgba(147,197,253,0.5)] hover:bg-white"
+                    : "border-white/25 bg-black/25 text-white/85 shadow-xs hover:bg-black/45 hover:text-white"
                 }`}
               >
-                <AudioLines className="h-4 w-4" aria-hidden="true" />
+                <AudioLines
+                  className={`h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    visualizerEnabled ? "scale-110" : "scale-95"
+                  }`}
+                  aria-hidden="true"
+                />
               </button>
             </div>
           </div>
@@ -1155,8 +1202,12 @@ export function AudioABPlayer({
               }}
               aria-label="Visualisasi waveform audio"
               aria-hidden={visualizerEnabled}
-              className={`h-11 w-full rounded-lg transition-opacity duration-[var(--cover-fade-duration)] ${COVER_FADE} ${
-                visualizerEnabled ? "pointer-events-none opacity-0" : mix ? "cursor-pointer opacity-100" : "opacity-80"
+              className={`h-11 w-full origin-bottom rounded-lg transition-all duration-450 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                visualizerEnabled
+                  ? "pointer-events-none translate-y-2.5 scale-y-75 opacity-0"
+                  : mix
+                    ? "cursor-pointer translate-y-0 scale-y-100 opacity-100"
+                    : "translate-y-0 scale-y-100 opacity-80"
               }`}
             />
           </div>
@@ -1210,7 +1261,7 @@ export function AudioABPlayer({
                   setDraftTitle(trackTitle);
                   setIsEditingTitle(true);
                 }}
-                title="Klik untuk mengganti nama file unduhan"
+                aria-label="Ubah nama file unduhan"
                 className="group -ml-1.5 inline-flex h-[32px] max-w-full cursor-pointer items-center gap-2 rounded-xl px-1.5 text-left transition-colors hover:bg-[#0f172a]/6 dark:hover:bg-white/8"
               >
                 <h2 className="truncate text-[20px] leading-tight font-bold tracking-[-0.02em] text-[#111626] dark:text-white">
@@ -1234,24 +1285,51 @@ export function AudioABPlayer({
           </p>
         </div>
 
-        {downloadUrl ? (
-          <a
-            href={downloadUrl}
-            download={downloadFilename}
-            title={`Unduh ${downloadFilename} (${(mix ? mix.sample_rate / 1000 : 44.1).toFixed(1)} kHz Stereo)`}
-            aria-label={`Unduh ${downloadFilename}`}
-            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#0f172a]/10 bg-white/70 text-[#1348d8] shadow-xs transition-colors hover:border-[#1348d8] hover:bg-[#1348d8] hover:text-white dark:border-white/20 dark:bg-white/10 dark:text-[#93c5fd] dark:hover:border-[#60a5fa] dark:hover:bg-[#3b82f6] dark:hover:text-white"
-          >
-            <Download className="h-[18px] w-[18px]" aria-hidden="true" />
-          </a>
-        ) : (
-          <span
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#0f172a]/8 bg-white/45 text-[#9aa3b8] dark:border-white/12 dark:bg-white/5 dark:text-white/25"
-            aria-hidden="true"
-          >
-            <Download className="h-[18px] w-[18px]" />
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {mix && (
+            <div className="mr-0.5 flex items-center gap-0.5">
+              <FeedbackButtons
+                rating={mixFeedbackRating}
+                disabled={savingMixFeedback}
+                onRate={onRateMix}
+                contextLabel="hasil mix"
+              />
+              <FavoriteButton
+                favorite={favorite}
+                disabled={savingFavorite}
+                onToggle={onToggleFavorite}
+              />
+              {onOpenShare && (
+                <button
+                  type="button"
+                  onClick={onOpenShare}
+                  aria-label="Bagikan hasil mix ke Explore"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-transparent text-[#59647d] transition-all duration-200 hover:scale-110 hover:text-[#1348d8] active:scale-95 focus-visible:ring-2 focus-visible:ring-[#1348d8]/50 focus-visible:outline-none dark:text-blue-200/65 dark:hover:text-[#93c5fd]"
+                >
+                  <Share2 className="h-[17px] w-[17px]" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {downloadUrl ? (
+            <a
+              href={downloadUrl}
+              download={downloadFilename}
+              aria-label={`Unduh ${downloadFilename}`}
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#0f172a]/10 bg-white/70 text-[#1348d8] shadow-xs transition-colors hover:border-[#1348d8] hover:bg-[#1348d8] hover:text-white dark:border-white/20 dark:bg-white/10 dark:text-[#93c5fd] dark:hover:border-[#60a5fa] dark:hover:bg-[#3b82f6] dark:hover:text-white"
+            >
+              <Download className="h-[18px] w-[18px]" aria-hidden="true" />
+            </a>
+          ) : (
+            <span
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#0f172a]/8 bg-white/45 text-[#9aa3b8] dark:border-white/12 dark:bg-white/5 dark:text-white/25"
+              aria-hidden="true"
+            >
+              <Download className="h-[18px] w-[18px]" />
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Cobalt Seek Slider + Timestamps */}
@@ -1301,17 +1379,16 @@ export function AudioABPlayer({
       </div>
 
       {/* Centered Editorial Transport Controls */}
-      <div className="mt-3 grid grid-cols-[2rem_minmax(0,1fr)_2rem] items-center">
-        <div className="col-start-2 flex min-w-0 items-center justify-center gap-1 sm:gap-2 xl:gap-5">
+      <div className="mt-3 flex items-center justify-center gap-1 sm:gap-2 xl:gap-5">
           <button
             type="button"
             disabled={!mix}
             onClick={() =>
               handleSwitchVariant(activeVariant === "mixed" ? "original" : "mixed")
             }
-            title="Tukar mulus A (Original) / B (AI Mix) tanpa jeda"
+            data-tip="Tukar A (Original) / B (AI Mix)"
             aria-label="Tukar A Original atau B AI Mix"
-            className={`cursor-pointer rounded-full px-1.5 py-1 font-mono-num sm:px-2.5 text-[11px] font-bold transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-35 ${
+            className={`relative cursor-pointer rounded-full px-1.5 py-1 font-mono-num sm:px-2.5 text-[11px] font-bold transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-35 ${
               activeVariant === "original"
                 ? "bg-[#111626] text-white dark:bg-white dark:text-[#071542]"
                 : "text-[#434d63] hover:bg-[#0f172a]/8 hover:text-[#111626] dark:text-blue-100/75 dark:hover:bg-white/12 dark:hover:text-white"
@@ -1376,10 +1453,6 @@ export function AudioABPlayer({
           >
             <Repeat className="h-4 w-4 sm:h-[18px] sm:w-[18px]" aria-hidden="true" />
           </button>
-        </div>
-        {mix && (
-          <FavoriteButton favorite={favorite} disabled={savingFavorite} onToggle={onToggleFavorite} />
-        )}
       </div>
 
       {/* Bottom Volume Slider */}

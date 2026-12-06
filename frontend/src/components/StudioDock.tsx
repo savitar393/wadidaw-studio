@@ -1,10 +1,10 @@
 import { Home, Library, Search, User } from "lucide-react";
-import type { PageTab, UserPublic } from "../types/api";
+import type { PageTab } from "../types/api";
 
 interface StudioDockProps {
   activeTab: PageTab;
   onTabChange: (tab: PageTab) => void;
-  currentUser: UserPublic | null;
+  unreadNotificationCount: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -21,12 +21,13 @@ const NAV_ITEMS: Array<{
 export function StudioDock({
   activeTab,
   onTabChange,
-  currentUser,
+  unreadNotificationCount,
 }: StudioDockProps) {
   const activeIndex = Math.max(
     0,
     NAV_ITEMS.findIndex((item) => item.id === activeTab)
   );
+  const hasUnread = unreadNotificationCount > 0;
 
   return (
     <nav
@@ -51,12 +52,18 @@ export function StudioDock({
 
           {NAV_ITEMS.map(({ id, label, Icon }) => {
             const active = activeTab === id;
+            const showNotifDot = id === "profile" && hasUnread;
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => onTabChange(id)}
                 aria-current={active ? "page" : undefined}
+                aria-label={
+                  showNotifDot
+                    ? `${label} (${unreadNotificationCount} notifikasi belum dibaca)`
+                    : label
+                }
                 className={`group relative z-10 flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl py-2 transition-colors duration-200 active:scale-[0.97] md:py-0 ${
                   active
                     ? "text-[#1348d8] dark:text-white"
@@ -72,15 +79,14 @@ export function StudioDock({
                     }`}
                     aria-hidden="true"
                   />
-                  {id === "profile" && currentUser && (
+                  {showNotifDot && (
                     <span
-                      className={`absolute -top-0.5 -right-1 h-2 w-2 rounded-full ring-2 ring-white dark:ring-[#0c2058] ${
-                        currentUser.role === "admin"
-                          ? "bg-[#1348d8] dark:bg-[#60a5fa]"
-                          : "bg-emerald-500 dark:bg-emerald-400"
-                      }`}
+                      className="absolute -top-0.5 -right-1 flex h-2.5 w-2.5 items-center justify-center"
                       aria-hidden="true"
-                    />
+                    >
+                      <span className="animate-notif-ping absolute inset-0 rounded-full bg-red-500/70" />
+                      <span className="relative h-2 w-2 rounded-full bg-red-500 ring-2 ring-white dark:ring-[#0c2058]" />
+                    </span>
                   )}
                 </div>
                 <span className="text-[9.5px] font-semibold tracking-[0.14em] uppercase">

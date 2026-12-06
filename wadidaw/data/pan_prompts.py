@@ -24,11 +24,58 @@ BANK = ROOT / "data/prompts/test_curated_pan.jsonl"
 
 # Extra train-only stem surface forms (disjoint from validation/test STEM_LABELS).
 _TRAIN_EXTRA_STEMS: dict[str, tuple[str, ...]] = {
-    "vocals": ("vokal", "suara vokal", "vokal utama", "jalur vokal utama", "suara lead"),
-    "drums": ("drum", "ketukan drum", "ritme drum", "jalur drum", "permainan drum"),
-    "bass": ("bass", "suara bass", "lini bass", "jalur bass", "petikan bass"),
-    "other": ("gitar", "instrumen pengiring", "iringan musik", "instrumen lain", "lapisan gitar"),
+    "vocals": (
+        "vokal",
+        "suara vokal",
+        "vokal utama",
+        "jalur vokal utama",
+        "suara lead",
+        "bagian vokal",
+        "penyanyi utama",
+        "suara nyanyian",
+    ),
+    "drums": (
+        "drum",
+        "ketukan drum",
+        "ritme drum",
+        "jalur drum",
+        "permainan drum",
+        "pukulan drum",
+        "pola drum",
+        "bagian drum",
+    ),
+    "bass": (
+        "bass",
+        "suara bass",
+        "lini bass",
+        "jalur bass",
+        "petikan bass",
+        "bagian bass",
+        "dentuman bass",
+        "permainan bass",
+    ),
+    "other": (
+        "gitar",
+        "instrumen pengiring",
+        "iringan musik",
+        "instrumen lain",
+        "lapisan gitar",
+        "gitar dan synth",
+        "instrumen melodi",
+        "bagian gitar",
+        "pengiring",
+    ),
 }
+
+# Optional train-only instructional sentence frames (disjoint from prompts.py validation/test frames).
+_TRAIN_FRAMES: tuple[str, ...] = (
+    "tolong {text}",
+    "coba {text}",
+    "atur mix dengan {text}",
+    "untuk mix ini, {text}",
+    "pada lagu ini, {text}",
+    "buat hasil akhir agar {text}",
+)
 
 # Each split has strictly disjoint clause constructions, intensity words, and scene phrases.
 LEXICON = {
@@ -46,6 +93,14 @@ LEXICON = {
             "taruh {s} {level} di sebelah {side}",
             "pasang panorama {s} {level} ke {side}",
             "biar {s} berada {level} di sisi {side}",
+            "letakkan {s} {level} di bagian {side}",
+            "buat {s} mengarah {level} ke {side}",
+            "porsi {s} condong {level} ke sisi {side}",
+            "arahkan suara {s} {level} ke kanal {side}",
+            "pindahkan posisi {s} {level} di sisi {side}",
+            "panning {s} diatur {level} ke {side}",
+            "geserkan {s} {level} ke bagian {side}",
+            "salurkan {s} {level} ke sisi {side}",
         ),
         "width_wide_forms": (
             "buat stereo {s} {level} lebih lebar",
@@ -56,6 +111,14 @@ LEXICON = {
             "citra stereo {s} dibuat {level} lebih lapang",
             "perlebar bentangan {s} {level}",
             "bikin {s} {level} lebih lebar di stereo",
+            "lebarkan stereo {s} {level}",
+            "buka lebar {s} {level} ke kiri dan kanan",
+            "sebar {s} {level} lebih luas",
+            "rentangkan stereo {s} {level}",
+            "beri kesan stereo {s} {level} lebih luas",
+            "tingkatkan lebar stereo {s} {level}",
+            "jadikan ruang {s} {level} lebih lapang",
+            "panjangkan sebaran kiri kanan {s} {level}",
         ),
         "width_narrow_forms": (
             "buat stereo {s} {level} lebih sempit",
@@ -66,13 +129,21 @@ LEXICON = {
             "tarik ruang stereo {s} {level} lebih rapat",
             "kecilkan bentangan {s} {level}",
             "dekatkan kanal {s} {level} lebih sempit",
+            "sempitkan stereo {s} {level}",
+            "ciutkan ruang stereo {s} {level}",
+            "rapatkan posisi stereo {s} {level} ke tengah",
+            "kurangi sebaran {s} {level}",
+            "bikin {s} {level} lebih fokus ke tengah",
+            "kumpulkan {s} {level} lebih rapat",
+            "perkecil lebar stereo {s} {level}",
+            "turunkan lebar stereo {s} {level}",
         ),
         "levels": (
-            ("sangat sedikit", "tipis", "ringan"),
-            ("sedikit", "agak", "halus"),
-            ("setengah", "sedang", "separuh jalan"),
-            ("cukup jauh", "lumayan jauh", "cukup"),
-            ("jauh", "sangat jauh", "hampir penuh"),
+            ("sangat sedikit", "tipis", "ringan", "halus sekali", "sedikit saja"),
+            ("sedikit", "agak", "halus", "cukup halus", "perlahan"),
+            ("setengah", "sedang", "separuh jalan", "separuh", "moderat", "menengah"),
+            ("cukup jauh", "lumayan jauh", "cukup", "terasa", "signifikan", "lumayan"),
+            ("jauh", "sangat jauh", "hampir penuh", "sangat kuat", "ekstrem", "hampir total"),
         ),
         "amounts": (0.18, 0.28, 0.50, 0.65, 0.88),
         "extremes": {
@@ -81,24 +152,45 @@ LEXICON = {
                 "kembalikan pan {s} ke tengah",
                 "kunci pan {s} di tengah",
                 "posisi pan {s} tepat di pusat",
+                "letakkan {s} tepat di tengah",
+                "posisi {s} di tengah saja",
+                "pan {s} di nol atau tengah",
+                "bawa pan {s} kembali ke pusat",
+                "setel pan {s} ke tengah",
             ),
             "pan_full": (
                 "pan {s} penuh ke {side}",
                 "kirim penuh {s} ke kanal {side}",
                 "hard pan {s} ke {side}",
                 "geser {s} mentok ke {side}",
+                "pan {s} seratus persen ke {side}",
+                "taruh {s} sepenuhnya di sisi {side}",
+                "pindahkan seluruh {s} ke kanal {side}",
+                "panning {s} mentok {side}",
+                "geser {s} penuh ke {side}",
             ),
             "width_mono": (
                 "jadikan {s} mono",
                 "ubah {s} menjadi mono",
                 "satukan kanal {s} ke mono",
                 "padatkan {s} jadi mono penuh",
+                "buat {s} jadi mono",
+                "gabungkan kiri dan kanan {s} jadi mono",
+                "fokuskan {s} sepenuhnya ke mono",
+                "kunci stereo {s} di mono",
+                "hilangkan lebar stereo {s} jadi mono",
+                "setel width {s} ke nol",
             ),
             "width_max": (
                 "gandakan lebar {s}",
                 "maksimalkan lebar stereo {s}",
                 "buka ruang stereo {s} selebar mungkin",
                 "pakai pelebaran penuh pada {s}",
+                "lebar stereo {s} penuh",
+                "lebarkan {s} semaksimal mungkin",
+                "buka stereo {s} hingga maksimal",
+                "setel width {s} ke maksimum",
+                "pelebaran stereo {s} penuh",
             ),
         },
         "gains": (
@@ -156,17 +248,65 @@ LEXICON = {
             "lebar stereo {s} tidak usah disentuh",
             "jangan buat {s} menjadi mono",
             "pan dan width {s} biarkan bawaan",
+            "tidak usah ubah pan {s}",
+            "lebar {s} biarkan standar",
+            "posisi stereo {s} tidak perlu digeser",
+            "jangan sentuh panning {s}",
+            "tetap biarkan {s} di posisi aslinya",
+            "jangan atur ulang lebar {s}",
         ),
         "scenes": (
-            ("seperti konser terbuka", "suasana panggung konser yang lebar", "buat panggung stereo terasa lapang"),
-            ("panggung terbelah dua", "pisahkan drum dan gitar ke dua sisi berlawanan", "panggung stereo melebar ke kiri dan kanan"),
-            ("panggung intim dengan ruang stereo sempit", "suasana intim dan rapat di tengah", "rapatkan seluruh panggung ke tengah"),
-            ("gitar kanan dengan drum di kiri", "taruh drum di sisi kiri dan gitar di sisi kanan"),
-            ("gitar kiri dengan drum di kanan", "taruh drum di sisi kanan dan gitar di sisi kiri"),
-            ("ambience lapang dengan bass rapat", "pengiring lebar namun bass tetap padat mono"),
-            ("tata panggung asli", "biarkan tata panggung stereo tetap seperti asli", "pertahankan seluruh posisi stereo bawaan"),
+            (
+                "seperti konser terbuka",
+                "suasana panggung konser yang lebar",
+                "buat panggung stereo terasa lapang",
+                "panggung live terasa luas",
+                "nuansa konser terbuka yang megah",
+                "kesan ruang terbuka lebar pada drum dan pengiring",
+            ),
+            (
+                "panggung terbelah dua",
+                "pisahkan drum dan gitar ke dua sisi berlawanan",
+                "panggung stereo melebar ke kiri dan kanan",
+                "panggung dibelah kiri dan kanan",
+                "bagi drum dan gitar ke sisi berlawanan dengan lebar",
+                "sebar drum ke kiri dan gitar ke kanan secara luas",
+            ),
+            (
+                "panggung intim dengan ruang stereo sempit",
+                "suasana intim dan rapat di tengah",
+                "rapatkan seluruh panggung ke tengah",
+                "nuansa akustik intim yang rapat",
+                "kumpulkan semua instrumen rapat ke pusat",
+                "suasana ruang kecil yang terpusat di tengah",
+            ),
+            (
+                "gitar kanan dengan drum di kiri",
+                "taruh drum di sisi kiri dan gitar di sisi kanan",
+                "atur drum di sisi kiri serta gitar di sisi kanan",
+                "drum ke kiri dan gitar ke kanan",
+            ),
+            (
+                "gitar kiri dengan drum di kanan",
+                "taruh drum di sisi kanan dan gitar di sisi kiri",
+                "atur drum di sisi kanan serta gitar di sisi kiri",
+                "drum ke kanan dan gitar ke kiri",
+            ),
+            (
+                "ambience lapang dengan bass rapat",
+                "pengiring lebar namun bass tetap padat mono",
+                "iringan terasa lebar sementara bass tetap rapat",
+                "buka ruang pengiring dan padatkan bass di tengah",
+            ),
+            (
+                "tata panggung asli",
+                "biarkan tata panggung stereo tetap seperti asli",
+                "pertahankan seluruh posisi stereo bawaan",
+                "biarkan seluruh posisi instrumen apa adanya",
+                "tidak ada perubahan tata panggung stereo",
+            ),
         ),
-        "joiners": (", ", "; ", ", lalu ", ", sementara "),
+        "joiners": (", ", "; ", ". ", ", lalu ", ", sementara ", " dan "),
     },
     "validation": {
         "pan_forms": (
@@ -356,6 +496,8 @@ def _sample(split: str, rng: np.random.Generator, category: str) -> dict:
             parts.append(str(rng.choice(lex["tones"])).format(s=str(rng.choice(names))))
         if split == "train" and rng.random() < 0.30:
             parts.append(str(rng.choice(lex["gains"])).format(s=str(rng.choice(names))))
+        if split == "train":
+            rng.shuffle(parts)
     elif category == "neutral":
         parts = []
         mode_roll = float(rng.random())
@@ -414,19 +556,40 @@ def _sample(split: str, rng: np.random.Generator, category: str) -> dict:
                 parts.append(form.format(s=names[i], level=level_word))
 
         if category == "mixed":
-            i, j = rng.choice(4, size=2, replace=False)
-            parts.append(str(rng.choice(lex["gains"])).format(s=names[i]))
-            parts.append(str(rng.choice(lex["tones"])).format(s=names[j]))
-            if split == "train" and rng.random() < 0.20:
-                # Add a non-conflicting keep-spatial clause on an untouched stem
-                untouched = [idx for idx in range(4) if not np.any(intent[idx])]
-                if untouched:
-                    k_idx = int(rng.choice(untouched))
-                    side = "kanan" if rng.random() < 0.5 else "kiri"
-                    parts.append(str(rng.choice(lex["keep_spatial"])).format(s=names[k_idx], side=side))
-            rng.shuffle(parts)
+            if split == "train":
+                mix_roll = float(rng.random())
+                i, j = rng.choice(4, size=2, replace=False)
+                if mix_roll < 0.30:
+                    parts.append(str(rng.choice(lex["gains"])).format(s=names[i]))
+                elif mix_roll < 0.60:
+                    parts.append(str(rng.choice(lex["tones"])).format(s=names[j]))
+                else:
+                    parts.append(str(rng.choice(lex["gains"])).format(s=names[i]))
+                    parts.append(str(rng.choice(lex["tones"])).format(s=names[j]))
+                if rng.random() < 0.20:
+                    # Add a non-conflicting keep-spatial clause on an untouched stem
+                    untouched = [idx for idx in range(4) if not np.any(intent[idx])]
+                    if untouched:
+                        k_idx = int(rng.choice(untouched))
+                        side = "kanan" if rng.random() < 0.5 else "kiri"
+                        parts.append(str(rng.choice(lex["keep_spatial"])).format(s=names[k_idx], side=side))
+                rng.shuffle(parts)
+            else:
+                i, j = rng.choice(4, size=2, replace=False)
+                parts.append(str(rng.choice(lex["gains"])).format(s=names[i]))
+                parts.append(str(rng.choice(lex["tones"])).format(s=names[j]))
+                rng.shuffle(parts)
 
-    row = {"prompt": joiner.join(parts), "category": category, "intent": intent.tolist()}
+    if split == "train" and len(parts) > 1:
+        text = parts[0]
+        for clause in parts[1:]:
+            text += str(rng.choice(lex["joiners"])) + clause
+    else:
+        text = joiner.join(parts)
+    if split == "train" and rng.random() < 0.25:
+        text = str(rng.choice(_TRAIN_FRAMES)).format(text=text)
+
+    row = {"prompt": text, "category": category, "intent": intent.tolist()}
     if profile:
         row["profile"] = profile
     return row
@@ -476,10 +639,23 @@ def build_pan_manifests(seed: int = 2026) -> dict[str, list[dict]]:
         guard = PanHoldoutGuard.from_records(result.values()) if split == "train" else None
         rng = np.random.default_rng(seed + {"train": 13, "validation": 27, "test": 41}[lex])
         n = len(base[source])
-        # 28% neutral on train for strong zero-leakage gate calibration; 24% on validation/test.
-        neutral_frac = 0.28 if split == "train" else 0.24
-        cats = ["neutral"] * round(neutral_frac * n)
-        cats += [CATEGORIES[i % 4] for i in range(n - len(cats))]
+        if split == "train":
+            # Balance neutral (24%) and mixed (24%) so Gain/EQ clauses cannot trigger a false-neutral shortcut.
+            n_neutral = round(0.24 * n)
+            n_mixed = round(0.24 * n)
+            n_pan = round(0.18 * n)
+            n_width = round(0.18 * n)
+            n_soundstage = n - (n_neutral + n_mixed + n_pan + n_width)
+            cats = (
+                ["neutral"] * n_neutral
+                + ["mixed"] * n_mixed
+                + ["pan"] * n_pan
+                + ["width"] * n_width
+                + ["soundstage"] * n_soundstage
+            )
+        else:
+            cats = ["neutral"] * round(0.24 * n)
+            cats += [CATEGORIES[i % 4] for i in range(n - len(cats))]
         rng.shuffle(cats)
         rows = []
         for row, category in zip(base[source], cats):

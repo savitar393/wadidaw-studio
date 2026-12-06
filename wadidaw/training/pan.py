@@ -14,6 +14,34 @@ from wadidaw.dsp_pan import (DEFAULT_AUTO_SPATIAL_GAMMA, apply_mid_side_width_to
 MODES = {"prompt_only": 0., "auto_balance": DEFAULT_AUTO_SPATIAL_GAMMA}
 NEUTRAL_TOLERANCE = .05
 
+# Pure grammatical fillers that never carry stem, direction, width, amount, or negation semantics.
+_SAFE_FILLERS = frozenset({"untuk", "yang", "pada", "secara", "tolong", "coba"})
+
+
+def _augment_train_prompt(text: str, rng: np.random.Generator) -> str:
+    """Lightweight surface jitter for training prompts (never mutates semantic keywords)."""
+    if not text:
+        return text
+    if rng.random() < 0.25:
+        words = text.split()
+        if len(words) >= 4:
+            kept = []
+            for idx, w in enumerate(words):
+                bare = w.strip(".,;:").casefold()
+                remaining_after = len(words) - idx - 1
+                if bare in _SAFE_FILLERS and rng.random() < 0.35 and (len(kept) + remaining_after) >= 3:
+                    continue
+                kept.append(w)
+            if len(kept) >= 3:
+                text = " ".join(kept)
+    if rng.random() < 0.15 and ", " in text:
+        text = text.replace(", ", "; ", 1)
+    if rng.random() < 0.40 and text[0].islower():
+        text = text[0].upper() + text[1:]
+    if rng.random() < 0.25 and not text.endswith("."):
+        text = text + "."
+    return text
+
 
 class PanDataset(Dataset):
     def __init__(self, records, directory, *, preload=False, seed=2026, dynamic=False, guard=None):
@@ -42,11 +70,13 @@ class PanDataset(Dataset):
         row = self.records[idx]
         rng = np.random.default_rng([self.seed, self.epoch, idx])
         prompt = row
-        if self.dynamic and rng.random() < .60:
+        if self.dynamic and rng.random() < .75:
             prompt = generate_spatial_prompt("train", rng, row["category"], self.guard)
         text = prompt["prompt"]
         if self.dynamic and row["category"] == "neutral" and rng.random() < .08:
             text = ""  # Calibrate the empty-prompt control used to measure neutral leakage.
+        elif self.dynamic and text:
+            text = _augment_train_prompt(text, rng)
         key = row["audio_path"]
         wave = self.cache[key] if key in self.cache else self._read(key)
         return {"wave": torch.from_numpy(wave), "prompt": text, "intent": torch.tensor(prompt["intent"]),
@@ -193,14 +223,25 @@ def contrast_checks(model, loader, device, sample_count=64):
 
 
 @torch.no_grad()
-def calibrate_gate_threshold(model, loader, device, candidates=(0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75)):
+def calibrate_gate_threshold(
+    model,
+    loader,
+    device,
+    candidates=(0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65),
+):
     """Select the per-control gate threshold strictly on validation (zero test peeking).
 
-    Prefers thresholds achieving validation neutral_failure_rate <= 0.01 (1%), then
-    minimizes average validation macro_mae across prompt_only and auto_balance.
+    Prefers thresholds achieving validation neutral_failure_rate <= 0.015 (1.5%), then
+    minimizes a joint validation objective balancing macro_mae and prompt_only direction_acc
+    so calibration never sacrifices substantial spatial recall for a negligible MAE tick.
     """
     if getattr(model.text, "control_gate", None) is None:
-        return {"threshold": model.gate_threshold, "validation_macro_mae": None, "neutral_failure_rate": None}
+        return {
+            "threshold": model.gate_threshold,
+            "validation_macro_mae": None,
+            "neutral_failure_rate": None,
+            "validation_direction_acc": None,
+        }
 
     model.eval()
     cached_batches = []
@@ -226,6 +267,7 @@ def calibrate_gate_threshold(model, loader, device, candidates=(0.30, 0.35, 0.40
     for thr in candidates:
         mode_scores = []
         max_nfr = 0.0
+        prompt_dir_acc = None
         for mode, gamma in MODES.items():
             entries = defaultdict(list)
             for raw_i, probs, nonempty, pred_state, state, intent, mask, cats in cached_batches:
@@ -237,28 +279,39 @@ def calibrate_gate_threshold(model, loader, device, candidates=(0.30, 0.35, 0.40
                 errors = (pred - target).abs()
                 counts = mask.sum(1).clamp_min(1)
                 mae = (errors * mask[..., None]).sum(1) / counts[:, None]
+                t = target - target.new_tensor([0., 1.])
+                p = pred - pred.new_tensor([0., 1.])
+                active_direction = mask[..., None] & (t.abs() > NEUTRAL_TOLERANCE)
+                requested = active_direction & (intent.abs() > NEUTRAL_TOLERANCE)
+                correct = p.sign() == t.sign()
+                acc = (correct & requested).sum((1, 2)) / requested.sum((1, 2))
                 diff = (pred - blank).abs() * mask[..., None]
                 neutral = torch.tensor([c == "neutral" for c in cats], device=device)
                 failure = (diff.amax((1, 2)) > NEUTRAL_TOLERANCE).float().masked_fill(~neutral, torch.nan)
                 nan_col = torch.full((len(cats),), float("nan"), device=device)
-                values = torch.stack((*mae.unbind(-1), nan_col, nan_col, failure, nan_col, nan_col, nan_col), -1)
+                values = torch.stack((*mae.unbind(-1), acc, nan_col, failure, nan_col, nan_col, nan_col), -1)
                 entries["values"].extend(values.cpu().numpy())
                 entries["category"].extend(cats)
             summary = _summarize(entries)
             mode_scores.append(summary["macro_mae"])
+            if mode == "prompt_only":
+                prompt_dir_acc = summary["direction_acc"]
             nfr = summary["neutral_failure_rate"]
             if nfr is not None:
                 max_nfr = max(max_nfr, float(nfr))
         avg_mae = float(sum(mode_scores) / len(mode_scores))
-        # Primary objective: achieve neutral_failure_rate <= 0.01, then minimize validation macro_mae
-        key = (0 if max_nfr <= 0.01 else 1, round(max_nfr, 4) if max_nfr > 0.01 else 0.0, avg_mae)
+        dir_acc_val = float(prompt_dir_acc) if prompt_dir_acc is not None else 0.0
+        # Primary guard: validation neutral_failure_rate <= 1.5%, then balance macro_mae and spatial recall.
+        utility = avg_mae + 0.10 * (1.0 - dir_acc_val)
+        key = (0 if max_nfr <= 0.015 else 1, round(max_nfr, 4) if max_nfr > 0.015 else 0.0, utility)
         if best_choice is None or key < best_choice[0]:
-            best_choice = (key, float(thr), avg_mae, max_nfr)
+            best_choice = (key, float(thr), avg_mae, max_nfr, prompt_dir_acc)
 
-    _, chosen_thr, chosen_mae, chosen_nfr = best_choice
+    _, chosen_thr, chosen_mae, chosen_nfr, chosen_dir_acc = best_choice
     model.set_gate_threshold(chosen_thr)
     return {
         "threshold": chosen_thr,
         "validation_macro_mae": chosen_mae,
         "neutral_failure_rate": chosen_nfr,
+        "validation_direction_acc": float(chosen_dir_acc) if chosen_dir_acc is not None else None,
     }

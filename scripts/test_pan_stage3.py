@@ -104,8 +104,34 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(len({x["prompt"].casefold() for x in bank}), 1500)
         self.assertEqual(len({x["song"] for x in bank}), 47)
         self.assertEqual(len(splits["train"]), 6400)
+        train_counts = collections.Counter(r["category"] for r in splits["train"])
+        self.assertEqual(train_counts["neutral"], round(0.24 * 6400))
+        self.assertEqual(train_counts["mixed"], round(0.24 * 6400))
         guard = PanHoldoutGuard.from_records([v for k,v in splits.items() if k != "train"])
         self.assertTrue(all(guard.accepts(r) for r in splits["train"]))
+        # Verify zero lexical overlap across train vs validation/test phrase templates
+        from wadidaw.data.pan_prompts import LEXICON
+        def _flat_phrases(lex_dict):
+            out = set()
+            for key in ("pan_forms", "width_wide_forms", "width_narrow_forms", "gains", "tones", "keep_spatial"):
+                out.update(s.casefold() for s in lex_dict[key])
+            for group in lex_dict["levels"]:
+                out.update(s.casefold() for s in group)
+            for group in lex_dict["extremes"].values():
+                out.update(s.casefold() for s in group)
+            for group in lex_dict["scenes"]:
+                out.update(s.casefold() for s in group)
+            return out
+        train_lex = _flat_phrases(LEXICON["train"])
+        self.assertFalse(train_lex & _flat_phrases(LEXICON["validation"]))
+        self.assertFalse(train_lex & _flat_phrases(LEXICON["test"]))
+        # Verify train-time filler dropout never removes semantic mixing keywords
+        from wadidaw.training.pan import _augment_train_prompt
+        rng = np.random.default_rng(7)
+        for _ in range(50):
+            aug = _augment_train_prompt("untuk gitar, jangan geser gitar ke kiri secara penuh", rng).casefold()
+            for kw in ("gitar", "jangan", "geser", "kiri", "penuh"):
+                self.assertIn(kw, aug)
         self.assertLess(parse_prompt_to_spatial("geser gitar sedikit ke kiri")[3, 0], 0)
         self.assertGreater(parse_prompt_to_spatial("buat drum lebih lebar")[1, 1], 0)
         np.testing.assert_array_equal(parse_prompt_to_spatial("naikkan vokal dan potong frekuensi tengah drum"), 0)
@@ -166,6 +192,34 @@ class PanModelTests(unittest.TestCase):
                 self.assertEqual(v1_payload["task"], "stereo_pan_width_v1")
                 self.assertFalse(loaded_v1.text.use_gate)
 
+    def test_bert_layer_freezing_and_param_groups(self):
+        from transformers import BertConfig, BertTokenizer
+        from wadidaw.models.pan_probe import PanProbeModel
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "indobert"
+            dest.mkdir(parents=True)
+            vocab = dest / "vocab.txt"
+            vocab.write_text("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nvokal\ngitar\nkiri\nkanan\n")
+            tok = BertTokenizer(vocab_file=str(vocab))
+            tok.save_pretrained(dest)
+            BertConfig(vocab_size=len(tok), hidden_size=24, num_hidden_layers=4,
+                       num_attention_heads=4, intermediate_size=48).save_pretrained(dest)
+            model = PanProbeModel("stereo_cnn", config={"freeze_bert_layers": 2, "dropout": 0.30},
+                                  hf_assets_dir=root, load_pretrained_weights=False)
+            self.assertFalse(any(p.requires_grad for p in model.text.model.embeddings.parameters()))
+            self.assertFalse(any(p.requires_grad for p in model.text.model.encoder.layer[0].parameters()))
+            self.assertFalse(any(p.requires_grad for p in model.text.model.encoder.layer[1].parameters()))
+            self.assertTrue(all(p.requires_grad for p in model.text.model.encoder.layer[2].parameters()))
+            self.assertTrue(all(p.requires_grad for p in model.text.model.encoder.layer[3].parameters()))
+            groups = model.build_param_groups()
+            self.assertEqual([(g["lr"], g["weight_decay"]) for g in groups],
+                             [(2.5e-5, 0.03), (6e-4, 0.01), (1e-3, 1e-3)])
+            # Clamping check: requesting more frozen layers than available still keeps top layer trainable
+            clamped = PanProbeModel("text_only", config={"freeze_bert_layers": 10},
+                                    hf_assets_dir=root, load_pretrained_weights=False)
+            self.assertTrue(all(p.requires_grad for p in clamped.text.model.encoder.layer[-1].parameters()))
+
 
 class TrainingTests(unittest.TestCase):
     def test_train_resume_and_evaluate(self):
@@ -204,6 +258,21 @@ class TrainingTests(unittest.TestCase):
                 metrics = evaluate_run(out, splits, root/"audio", 2, "cpu")
                 self.assertIn("neutral_leakage", metrics["test_curated_pan"]["auto_balance"])
                 self.assertIn("spatial_rule_fallback", metrics)
+                self.assertIn("validation_direction_acc", result["gate_calibration"])
+
+            # Verify warm-start + freeze_audio preserves exact audio encoder weights while updating text weights
+            src_ckpt = root / "stereo_cnn" / "best.pt"
+            src_sd = torch.load(src_ckpt, map_location="cpu", weights_only=True)["state_dict"]
+            warm_out = root / "stereo_cnn_warm"
+            train_pan_model(
+                encoder="stereo_cnn", out_dir=warm_out, waveform_dir=root/"audio", records=splits,
+                epochs=1, batch_size=2, effective_batch=4, hf_assets_dir=root/"assets",
+                load_pretrained_weights=False, device="cpu", dynamic=False,
+                init_audio_from=src_ckpt, freeze_audio=True,
+            )
+            warm_sd = torch.load(warm_out / "best.pt", map_location="cpu", weights_only=True)["state_dict"]
+            torch.testing.assert_close(warm_sd["encoder.conv.0.weight"], src_sd["encoder.conv.0.weight"])
+            torch.testing.assert_close(warm_sd["state_head.0.weight"], src_sd["state_head.0.weight"])
 
 
 class NotebookTests(unittest.TestCase):

@@ -782,6 +782,451 @@ class ProductionStackTests(unittest.TestCase):
                 )
                 self.assertEqual(len(client.get("/api/admin/users", headers=admin_headers).json()), 1)
 
+    def test_result_feedback_mix_and_split_endpoints(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from wadidaw.api.db import AppDatabase
+        from wadidaw.api.main import create_app
+        from wadidaw.api.service import MixSessionStore, ModelRegistry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db = AppDatabase(db_path=tmp_path / "feedback.db")
+            sessions = MixSessionStore(max_sessions=6, ttl_seconds=60.0)
+            registry = ModelRegistry(
+                production_dir=tmp_path / "prod",
+                experiments_dir=tmp_path / "exp",
+                legacy_dir=tmp_path / "legacy",
+            )
+            app = create_app(
+                registry=registry,
+                session_store=sessions,
+                database=db,
+                auth_secret=b"unit-test-secret-key-feedback",
+                musdb_root=tmp_path / "no_musdb",
+                preload_model=False,
+            )
+
+            sr = SAMPLE_RATE_MODEL
+            rng = np.random.default_rng(7)
+            stem_files = {
+                name: (f"{name}.wav", _wav_bytes(rng.normal(0.0, 0.08, size=(sr * 2, 2)), sr=sr), "audio/wav")
+                for name in STEM_NAMES
+            }
+
+            with TestClient(app) as client:
+                reg = client.post(
+                    "/api/auth/register",
+                    json={"email": "rater@studio.id", "display_name": "Rater", "password": "password123"},
+                )
+                self.assertEqual(reg.status_code, 200)
+                headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+                mix_resp = client.post(
+                    "/api/mix",
+                    data={"prompt": "vokal maju, bass mundur", "model_id": "dsp_fallback"},
+                    files=stem_files,
+                    headers=headers,
+                )
+                self.assertEqual(mix_resp.status_code, 200)
+                mix_data = mix_resp.json()
+                hist_id = mix_data["saved_history_id"]
+                self.assertIsNotNone(hist_id)
+                self.assertIsNone(mix_data["feedback_rating"])
+
+                # 1. Thumbs up on mix persists to result_feedback and syncs mix_history
+                r_up = client.put(
+                    "/api/feedback",
+                    json={
+                        "target_type": "mix",
+                        "target_id": mix_data["mix_id"],
+                        "rating": 1,
+                        "history_id": hist_id,
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(r_up.status_code, 200)
+                self.assertEqual(r_up.json()["rating"], 1)
+
+                lib = client.get("/api/library?scope=mine", headers=headers).json()
+                self.assertEqual(lib[0]["feedback_rating"], 1)
+
+                # 2. Switch to thumbs down, then toggle off (0 -> None in library)
+                r_down = client.put(
+                    "/api/feedback",
+                    json={
+                        "target_type": "mix",
+                        "target_id": mix_data["mix_id"],
+                        "rating": -1,
+                        "history_id": hist_id,
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(r_down.status_code, 200)
+                self.assertEqual(client.get("/api/library?scope=mine", headers=headers).json()[0]["feedback_rating"], -1)
+
+                r_clear = client.put(
+                    "/api/feedback",
+                    json={
+                        "target_type": "mix",
+                        "target_id": mix_data["mix_id"],
+                        "rating": 0,
+                        "history_id": hist_id,
+                    },
+                    headers=headers,
+                )
+                self.assertEqual(r_clear.status_code, 200)
+                self.assertIsNone(client.get("/api/library?scope=mine", headers=headers).json()[0]["feedback_rating"])
+
+                # 3. Guest split feedback works without authentication
+                r_split = client.put(
+                    "/api/feedback",
+                    json={
+                        "target_type": "split",
+                        "target_id": "sep-demo-001",
+                        "rating": 1,
+                        "client_id": "guest-browser-1",
+                    },
+                )
+                self.assertEqual(r_split.status_code, 200)
+                self.assertEqual(r_split.json()["target_type"], "split")
+                self.assertEqual(r_split.json()["rating"], 1)
+
+    def test_manual_preview_render_start_sec(self) -> None:
+        sr = SAMPLE_RATE_MODEL
+        total_sec = 20
+        n_frames = sr * total_sec
+        rng = np.random.default_rng(19)
+        stems = {
+            name: io.BytesIO(_wav_bytes(rng.normal(0.0, 0.08, size=(n_frames, 2)).astype(np.float32), sr=sr))
+            for name in STEM_NAMES
+        }
+        res = predict_and_render_mix(
+            stem_sources=stems,
+            prompt="vokal maju, drum seimbang",
+            checkpoint_path=None,
+            device="cpu",
+            analysis_mode="auto_active",
+            max_render_duration_sec=8.0,
+            render_start_sec=6.0,
+        )
+        self.assertEqual(res["render_start_frame"], 6 * sr)
+        self.assertAlmostEqual(res["duration_sec"], 8.0, places=2)
+
+    def test_social_profile_mutuals_avatar_and_notifications(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            registry = ModelRegistry(
+                production_dir=tmp_dir / "prod",
+                experiments_dir=tmp_dir / "exp",
+                legacy_dir=tmp_dir / "legacy",
+            )
+            db = AppDatabase(tmp_dir / "social_test.db")
+            app = create_app(
+                registry=registry,
+                session_store=MixSessionStore(max_sessions=2, ttl_seconds=60.0),
+                musdb_root=tmp_dir / "musdb",
+                database=db,
+                auth_secret=b"unit-test-social-secret-key-32bytes!",
+                preload_model=False,
+            )
+
+            with TestClient(app) as client:
+                # 1. Register two creators (usernames auto-generated)
+                reg_a = client.post(
+                    "/api/auth/register",
+                    json={"email": "alice@studio.id", "display_name": "Alice Mix", "password": "password123"},
+                )
+                self.assertEqual(reg_a.status_code, 200, reg_a.text)
+                user_a = reg_a.json()["user"]
+                tok_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
+                self.assertEqual(user_a["username"], "alice_mix")
+
+                reg_b = client.post(
+                    "/api/auth/register",
+                    json={"email": "bob@studio.id", "display_name": "Bob Beats", "password": "password123"},
+                )
+                self.assertEqual(reg_b.status_code, 200, reg_b.text)
+                user_b = reg_b.json()["user"]
+                tok_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+                self.assertEqual(user_b["username"], "bob_beats")
+
+                # 2. Update Alice's profile (username, bio, tags, color) + login via @username
+                upd = client.patch(
+                    "/api/profile/me",
+                    json={
+                        "username": "@alice.sound",
+                        "bio": "Suka vocal-forward dan low-end rapi.",
+                        "style_tags": ["Pop", "Vocal-Forward", "Lo-Fi", "ExtraIgnored"],
+                        "avatar_color": "indigo",
+                    },
+                    headers=tok_a,
+                )
+                self.assertEqual(upd.status_code, 200, upd.text)
+                self.assertEqual(upd.json()["username"], "alice.sound")
+                self.assertEqual(upd.json()["style_tags"], ["Pop", "Vocal-Forward", "Lo-Fi"])
+                self.assertEqual(upd.json()["avatar_color"], "indigo")
+
+                # Login using @username works seamlessly
+                login_u = client.post(
+                    "/api/auth/login",
+                    json={"email": "@alice.sound", "password": "password123"},
+                )
+                self.assertEqual(login_u.status_code, 200, login_u.text)
+
+                # Duplicate username rejected cleanly
+                dup = client.patch("/api/profile/me", json={"username": "alice.sound"}, headers=tok_b)
+                self.assertEqual(dup.status_code, 400)
+
+                # 3. Upload & serve cropped 256x256 WebP avatar, then delete
+                img_buf = io.BytesIO()
+                Image.new("RGB", (400, 200), color=(37, 99, 235)).save(img_buf, format="PNG")
+                av_res = client.post(
+                    "/api/profile/me/avatar",
+                    files={"avatar": ("pic.png", img_buf.getvalue(), "image/png")},
+                    headers=tok_a,
+                )
+                self.assertEqual(av_res.status_code, 200, av_res.text)
+                av_url = av_res.json()["avatar_url"]
+                self.assertIsNotNone(av_url)
+                served = client.get(av_url)
+                self.assertEqual(served.status_code, 200)
+                self.assertEqual(served.headers["content-type"], "image/webp")
+                with Image.open(io.BytesIO(served.content)) as cropped:
+                    self.assertEqual(cropped.size, (256, 256))
+
+                del_av = client.delete("/api/profile/me/avatar", headers=tok_a)
+                self.assertEqual(del_av.status_code, 200)
+                self.assertIsNone(del_av.json()["avatar_url"])
+
+                # 4. Guest read-only Explore & Public Profile NEVER expose email
+                guest_list = client.get("/api/creators?q=vocal-forward")
+                self.assertEqual(guest_list.status_code, 200)
+                self.assertEqual(len(guest_list.json()), 1)
+                self.assertNotIn("email", guest_list.json()[0])
+
+                guest_pub = client.get("/api/users/alice.sound")
+                self.assertEqual(guest_pub.status_code, 200)
+                self.assertNotIn("email", guest_pub.json())
+                self.assertEqual(guest_pub.json()["username"], "alice.sound")
+
+                # Guest cannot follow
+                self.assertEqual(client.post("/api/users/alice.sound/follow").status_code, 401)
+
+                # 5. Follow -> Mutual + persistent notifications
+                f1 = client.post("/api/users/bob_beats/follow", headers=tok_a)
+                self.assertEqual(f1.status_code, 200)
+                self.assertTrue(f1.json()["is_following"])
+                self.assertFalse(f1.json()["is_mutual"])
+
+                bob_notifs = client.get("/api/notifications", headers=tok_b).json()
+                self.assertEqual(len(bob_notifs), 1)
+                self.assertEqual(bob_notifs[0]["kind"], "follow")
+                self.assertEqual(bob_notifs[0]["actor_username"], "alice.sound")
+                self.assertFalse(bob_notifs[0]["is_read"])
+
+                # Bob follows Alice back -> Mutual!
+                f2 = client.post("/api/users/alice.sound/follow", headers=tok_b)
+                self.assertEqual(f2.status_code, 200)
+                self.assertTrue(f2.json()["is_mutual"])
+                self.assertEqual(f2.json()["mutuals_count"], 1)
+
+                alice_notifs = client.get("/api/notifications", headers=tok_a).json()
+                self.assertEqual(len(alice_notifs), 1)
+                self.assertEqual(alice_notifs[0]["kind"], "mutual")
+
+                # Connections & Explore scope=mutuals
+                mutuals = client.get("/api/creators?scope=mutuals", headers=tok_a).json()
+                self.assertEqual([c["username"] for c in mutuals], ["bob_beats"])
+                conns = client.get("/api/users/alice.sound/connections?kind=mutuals", headers=tok_a).json()
+                self.assertEqual([c["username"] for c in conns], ["bob_beats"])
+
+                # Mark notifications read & dismiss
+                rd = client.post("/api/notifications/read", headers=tok_a)
+                self.assertEqual(rd.status_code, 200)
+                self.assertEqual(rd.json()["updated"], 1)
+                self.assertTrue(client.get("/api/notifications", headers=tok_a).json()[0]["is_read"])
+
+                # Change password works & authenticates with new password
+                pw = client.post(
+                    "/api/profile/me/password",
+                    json={"current_password": "password123", "new_password": "newpassword456"},
+                    headers=tok_a,
+                )
+                self.assertEqual(pw.status_code, 200)
+                self.assertEqual(
+                    client.post("/api/auth/login", json={"email": "alice.sound", "password": "newpassword456"}).status_code,
+                    200,
+                )
+
+                # Remove follower breaks mutual cleanly
+                rem = client.delete("/api/users/bob_beats/follower", headers=tok_a)
+                self.assertEqual(rem.status_code, 200)
+                self.assertFalse(rem.json()["is_mutual"])
+                self.assertFalse(rem.json()["is_followed_by"])
+                self.assertTrue(rem.json()["is_following"])
+
+    def test_shared_mix_publish_visibility_feed_audio_and_reactions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            registry = ModelRegistry(
+                production_dir=tmp_dir / "prod",
+                experiments_dir=tmp_dir / "exp",
+                legacy_dir=tmp_dir / "legacy",
+            )
+            db = AppDatabase(tmp_dir / "feed_test.db")
+            app = create_app(
+                registry=registry,
+                session_store=MixSessionStore(max_sessions=4, ttl_seconds=60.0),
+                musdb_root=tmp_dir / "musdb",
+                database=db,
+                auth_secret=b"unit-test-feed-secret-key-32-bytes!!",
+                preload_model=False,
+            )
+
+            rng = np.random.default_rng(77)
+            sr = SAMPLE_RATE_MODEL
+            files = {
+                stem: (f"{stem}.wav", _wav_bytes(rng.normal(0.0, 0.05, size=(sr * 4, 2)).astype(np.float32), sr=sr), "audio/wav")
+                for stem in STEM_NAMES
+            }
+
+            with TestClient(app) as client:
+                reg_a = client.post(
+                    "/api/auth/register",
+                    json={"email": "alice_feed@studio.id", "display_name": "Alice Feed", "password": "password123"},
+                )
+                tok_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
+                uname_a = reg_a.json()["user"]["username"]
+
+                reg_b = client.post(
+                    "/api/auth/register",
+                    json={"email": "bob_feed@studio.id", "display_name": "Bob Feed", "password": "password123"},
+                )
+                tok_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+                uname_b = reg_b.json()["user"]["username"]
+
+                # Alice creates a mix in Studio
+                mix_res = client.post(
+                    "/api/mix",
+                    data={
+                        "prompt": "vokal paling menonjol, drum seimbang",
+                        "model_id": "dsp_fallback",
+                        "enable_eq": "true",
+                        "enable_pan": "true",
+                        "pan_model_id": "dsp",
+                        "track_title": "Sunset Vocal Mix",
+                    },
+                    files=files,
+                    headers=tok_a,
+                )
+                self.assertEqual(mix_res.status_code, 200, mix_res.text)
+                mix_data = mix_res.json()
+
+                # Bob cannot publish Alice's mix_id
+                stolen = client.post(
+                    "/api/explore/posts",
+                    json={"mix_id": mix_data["mix_id"], "title": "Stolen", "visibility": "public"},
+                    headers=tok_b,
+                )
+                self.assertEqual(stolen.status_code, 403)
+
+                # 1. Alice publishes a PUBLIC mix preview
+                pub_res = client.post(
+                    "/api/explore/posts",
+                    json={
+                        "mix_id": mix_data["mix_id"],
+                        "title": "Sunset Vocal Mix",
+                        "caption": "Vokal hangat dan depan.",
+                        "visibility": "public",
+                        "history_id": mix_data["saved_history_id"],
+                    },
+                    headers=tok_a,
+                )
+                self.assertEqual(pub_res.status_code, 200, pub_res.text)
+                pub = pub_res.json()
+                self.assertEqual(pub["visibility"], "public")
+                self.assertEqual(len(pub["peaks"]), 48)
+                self.assertGreater(pub["duration_sec"], 0)
+
+                # Guest sees public post in Explore and can stream both mixed & original MP3 previews
+                guest_feed = client.get("/api/explore/feed?tab=for_you")
+                self.assertEqual(guest_feed.status_code, 200)
+                self.assertEqual([p["id"] for p in guest_feed.json()], [pub["id"]])
+                for url in (pub["mixed_audio_url"], pub["original_audio_url"]):
+                    audio_r = client.get(url)
+                    self.assertEqual(audio_r.status_code, 200)
+                    self.assertEqual(audio_r.headers["content-type"], "audio/mpeg")
+                    self.assertGreater(len(audio_r.content), 1000)
+
+                # 2. Alice publishes a MUTUALS-only mix preview
+                mut_res = client.post(
+                    "/api/explore/posts",
+                    json={
+                        "mix_id": mix_data["mix_id"],
+                        "title": "Secret Mutual Demo",
+                        "caption": "Khusus teman mutual.",
+                        "visibility": "mutuals",
+                    },
+                    headers=tok_a,
+                )
+                self.assertEqual(mut_res.status_code, 200, mut_res.text)
+                mut_post = mut_res.json()
+
+                # Neither Guest nor non-mutual Bob can access mutuals-only post or its audio
+                self.assertEqual(client.get(f"/api/explore/posts/{mut_post['id']}").status_code, 403)
+                self.assertEqual(client.get(mut_post["mixed_audio_url"]).status_code, 403)
+                self.assertEqual(client.get(f"/api/explore/posts/{mut_post['id']}", headers=tok_b).status_code, 403)
+                self.assertEqual(client.get(mut_post["mixed_audio_url"], headers=tok_b).status_code, 403)
+                self.assertEqual(len(client.get(f"/api/users/{uname_a}/posts", headers=tok_b).json()), 1)
+
+                # Become Mutual -> Bob can now view & stream mutuals-only mix!
+                client.post(f"/api/users/{uname_b}/follow", headers=tok_a)
+                client.post(f"/api/users/{uname_a}/follow", headers=tok_b)
+                self.assertEqual(client.get(f"/api/explore/posts/{mut_post['id']}", headers=tok_b).status_code, 200)
+                self.assertEqual(client.get(mut_post["mixed_audio_url"], headers=tok_b).status_code, 200)
+                following_feed = client.get("/api/explore/feed?tab=following", headers=tok_b).json()
+                self.assertEqual({p["id"] for p in following_feed}, {pub["id"], mut_post["id"]})
+
+                # 3. Bob likes & saves Alice's public mix -> Alice gets like & save notifications
+                lk = client.put(f"/api/explore/posts/{pub['id']}/like", json={"active": True}, headers=tok_b)
+                self.assertEqual(lk.status_code, 200)
+                self.assertEqual(lk.json()["likes_count"], 1)
+                self.assertTrue(lk.json()["is_liked"])
+
+                sv = client.put(f"/api/explore/posts/{pub['id']}/save", json={"active": True}, headers=tok_b)
+                self.assertEqual(sv.status_code, 200)
+                self.assertEqual(sv.json()["saves_count"], 1)
+                self.assertTrue(sv.json()["is_saved"])
+
+                bob_saved = client.get("/api/explore/feed?tab=saved", headers=tok_b).json()
+                self.assertEqual([p["id"] for p in bob_saved], [pub["id"]])
+                bob_liked = client.get(f"/api/users/{uname_b}/posts?kind=liked", headers=tok_b).json()
+                self.assertEqual([p["id"] for p in bob_liked], [pub["id"]])
+
+                alice_notif_kinds = {n["kind"] for n in client.get("/api/notifications", headers=tok_a).json()}
+                self.assertTrue({"mutual", "like", "save"} <= alice_notif_kinds)
+
+                # 4. Pinning puts post first in creator's profile showcase
+                pin_res = client.patch(
+                    f"/api/explore/posts/{pub['id']}",
+                    json={"is_pinned": True},
+                    headers=tok_a,
+                )
+                self.assertEqual(pin_res.status_code, 200)
+                alice_posts = client.get(f"/api/users/{uname_a}/posts", headers=tok_a).json()
+                self.assertEqual(alice_posts[0]["id"], pub["id"])
+                self.assertTrue(alice_posts[0]["is_pinned"])
+
+                # 5. Deleting a shared post cleans up its MP3 files on disk
+                mp3_before = list(db.published_audio_dir.glob("*.mp3"))
+                self.assertEqual(len(mp3_before), 4)
+                del_res = client.delete(f"/api/explore/posts/{mut_post['id']}", headers=tok_a)
+                self.assertEqual(del_res.status_code, 200)
+                self.assertEqual(len(list(db.published_audio_dir.glob("*.mp3"))), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

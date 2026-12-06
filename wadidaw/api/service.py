@@ -373,11 +373,20 @@ class MixSession:
     sample_rate: int
     active_mask: dict[str, bool]
     ai_gains_db: dict[str, float]
+    current_gains_db: dict[str, float] = field(default_factory=dict)
     enable_eq: bool = False
     ai_eq_db: dict[str, dict[str, float]] | None = None
     current_eq_db: dict[str, dict[str, float]] | None = None
+    eq_model_used: str | None = None
+    enable_pan: bool = False
+    pan_model_id: str | None = None
+    pan_mode: str = "prompt_only"
     current_pans: dict[str, float] | None = None
     current_widths: dict[str, float] | None = None
+    prompt: str = ""
+    model_used: str = ""
+    track_title: str = ""
+    owner_user_id: int | None = None
     guest_history: dict[str, Any] | None = field(default=None, repr=False)
     guest_save_token: str | None = field(default=None, repr=False)
     guest_favorite_claim: tuple[int, int] | None = None
@@ -426,8 +435,16 @@ class MixSessionStore:
         ai_gains_db: dict[str, float],
         enable_eq: bool = False,
         ai_eq_db: dict[str, dict[str, float]] | None = None,
+        eq_model_used: str | None = None,
+        enable_pan: bool = False,
+        pan_model_id: str | None = None,
+        pan_mode: str = "prompt_only",
         pans: dict[str, float] | None = None,
         widths: dict[str, float] | None = None,
+        prompt: str = "",
+        model_used: str = "",
+        track_title: str = "",
+        owner_user_id: int | None = None,
         guest_history: dict[str, Any] | None = None,
     ) -> MixSession:
         mix_id = uuid.uuid4().hex[:12]
@@ -447,11 +464,20 @@ class MixSessionStore:
             sample_rate=int(sample_rate),
             active_mask=dict(active_mask),
             ai_gains_db=dict(ai_gains_db),
+            current_gains_db=dict(ai_gains_db),
             enable_eq=bool(enable_eq),
             ai_eq_db=eq_copy,
             current_eq_db={k: dict(v) for k, v in eq_copy.items()} if eq_copy is not None else None,
+            eq_model_used=eq_model_used,
+            enable_pan=bool(enable_pan),
+            pan_model_id=pan_model_id,
+            pan_mode=pan_mode,
             current_pans=dict(pans) if pans is not None else None,
             current_widths=dict(widths) if widths is not None else None,
+            prompt=prompt,
+            model_used=model_used,
+            track_title=track_title,
+            owner_user_id=owner_user_id,
             guest_history=guest_history,
             guest_save_token=secrets.token_urlsafe(32) if guest_history is not None else None,
         )
@@ -533,9 +559,11 @@ class MixSessionStore:
             tmp_wav.replace(sess.directory / "mixed.wav")
 
             with self._lock:
+                sess.current_gains_db = dict(rendered["gains_db"])
                 sess.enable_eq = effective_enable_eq
                 if eq_db is not None:
                     sess.current_eq_db = {k: dict(v) for k, v in rendered["eq_db"].items()}
+                sess.enable_pan = effective_enable_pan
                 if effective_enable_pan:
                     sess.current_pans = rendered["pans"]
                     sess.current_widths = rendered["widths"]

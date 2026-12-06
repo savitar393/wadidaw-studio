@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import {
   EQ_BAND_META,
@@ -20,11 +20,12 @@ interface MixerConsoleProps {
   enableEq: boolean;
   draftEq: EqMap;
   onDraftEqChange: (stem: StemKey, band: EqBandKey, gainDb: number) => void;
+  enablePan: boolean;
   panModelLabel: string;
   draftPanning: PanControls;
   originalPanning: PanControls;
   onDraftPanChange: (control: keyof PanControls, stem: StemKey, value: number) => void;
-  onResetToAI: () => void;
+  onResetToAI: (mode: "gain" | "eq" | "pan") => void;
   onApplyManualGains: () => void;
   isRerendering: boolean;
   isDark?: boolean;
@@ -106,6 +107,7 @@ export function MixerConsole({
   enableEq,
   draftEq,
   onDraftEqChange,
+  enablePan,
   panModelLabel,
   draftPanning,
   originalPanning,
@@ -117,6 +119,17 @@ export function MixerConsole({
 }: MixerConsoleProps) {
   const [consoleTab, setConsoleTab] = useState<"gain" | "eq" | "pan">("gain");
   const [selectedEqStem, setSelectedEqStem] = useState<StemKey>("vocals");
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const tabBtnRefs = useRef<Record<"gain" | "eq" | "pan", HTMLButtonElement | null>>({
+    gain: null,
+    eq: null,
+    pan: null,
+  });
+  const [tabPill, setTabPill] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 2,
+    width: 0,
+    ready: false,
+  });
 
   const gainSvgRef = useRef<SVGSVGElement | null>(null);
   const draggingStemRef = useRef<StemKey | null>(null);
@@ -141,25 +154,72 @@ export function MixerConsole({
     );
 
   const hasUnsavedPanChanges = mix !== null && panningChanged(draftPanning, mix);
-  const panActive = Boolean(mix?.enable_pan || hasUnsavedPanChanges);
   const hasUnsavedChanges = hasUnsavedGainChanges || hasUnsavedEqChanges || hasUnsavedPanChanges;
 
-  const differsFromAI =
+  const gainDiffersFromAI =
     mix !== null &&
-    (STEM_ORDER.some(
-      (stem) =>
-        Math.abs((draftGains[stem] ?? 0) - (mix.ai_gains_db[stem] ?? 0)) > 0.04
-    ) ||
-      STEM_ORDER.some((stem) =>
-        EQ_BAND_ORDER.some(
-          (band) =>
-            Math.abs(
-              (draftEq[stem]?.[band] ?? 0) - (mix.ai_eq_db?.[stem]?.[band] ?? 0)
-            ) > 0.04
-        )
-      ) || panningChanged(draftPanning, originalPanning));
+    STEM_ORDER.some(
+      (stem) => Math.abs((draftGains[stem] ?? 0) - (mix.ai_gains_db[stem] ?? 0)) > 0.04
+    );
 
-  const eqActiveOnMix = Boolean(mix?.enable_eq || hasUnsavedEqChanges || enableEq);
+  const eqDiffersFromAI =
+    mix !== null &&
+    STEM_ORDER.some((stem) =>
+      EQ_BAND_ORDER.some(
+        (band) =>
+          Math.abs(
+            (draftEq[stem]?.[band] ?? 0) - (mix.ai_eq_db?.[stem]?.[band] ?? 0)
+          ) > 0.04
+      )
+    );
+
+  const panDiffersFromAI = mix !== null && panningChanged(draftPanning, originalPanning);
+
+  const eqActiveOnMix = Boolean(mix?.enable_eq || enableEq || eqDiffersFromAI);
+  const panActive = Boolean(mix?.enable_pan || enablePan || panDiffersFromAI);
+
+  const activeTabDiffersFromAI =
+    consoleTab === "gain"
+      ? gainDiffersFromAI
+      : consoleTab === "eq"
+        ? eqDiffersFromAI
+        : panDiffersFromAI;
+
+  const activeTabStatus: "ai" | "manual" | "bypass" | null = !mix
+    ? null
+    : consoleTab === "gain"
+      ? gainDiffersFromAI
+        ? "manual"
+        : "ai"
+      : consoleTab === "eq"
+        ? eqDiffersFromAI
+          ? "manual"
+          : mix.enable_eq
+            ? "ai"
+            : "bypass"
+        : panDiffersFromAI
+          ? "manual"
+          : mix.enable_pan
+            ? "ai"
+            : "bypass";
+
+  useLayoutEffect(() => {
+    const syncTabPill = () => {
+      const btn = tabBtnRefs.current[consoleTab];
+      if (!btn) return;
+      const left = btn.offsetLeft;
+      const width = btn.offsetWidth;
+      if (width > 0) {
+        setTabPill((prev) => ({ left, width, ready: prev.width > 0 }));
+      }
+    };
+    syncTabPill();
+    const listEl = tablistRef.current;
+    if (!listEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncTabPill);
+    ro.observe(listEl);
+    return () => ro.disconnect();
+  }, [consoleTab, eqActiveOnMix, panActive]);
 
   // SVG coordinate space matching the Soft / Sound equalizer panel
   const vbW = 472;
@@ -242,33 +302,54 @@ export function MixerConsole({
     <section className="soft-card rounded-[28px] p-5">
       <div className="mb-4 flex min-h-[30px] flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Compact Stage 1 / Stage 2 Console Tab Switcher */}
+          {/* Compact Stage 1 / Stage 2 / Stage 3 Console Tab Switcher with smooth sliding pill */}
           <div
+            ref={tablistRef}
             role="tablist"
             aria-label="Panel kontrol mixer"
-            className="inline-flex select-none items-center gap-1 rounded-full bg-[#0f172a]/7 p-0.5 dark:border dark:border-white/12 dark:bg-white/8"
+            className="relative inline-flex select-none items-center gap-1 rounded-full bg-[#0f172a]/7 p-0.5 dark:border dark:border-white/12 dark:bg-white/8"
           >
+            {tabPill.width > 0 && (
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-full bg-[#1348d8] shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)] ${
+                  tabPill.ready
+                    ? "transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    : ""
+                }`}
+                style={{
+                  transform: `translateX(${tabPill.left}px)`,
+                  width: `${tabPill.width}px`,
+                }}
+              />
+            )}
             <button
+              ref={(el) => {
+                tabBtnRefs.current.gain = el;
+              }}
               type="button"
               role="tab"
               aria-selected={consoleTab === "gain"}
               onClick={() => setConsoleTab("gain")}
-              className={`cursor-pointer select-none rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.14em] uppercase transition-all sm:px-3 ${
+              className={`relative z-10 cursor-pointer select-none rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.14em] uppercase transition-colors duration-250 sm:px-3 ${
                 consoleTab === "gain"
-                  ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                  ? "text-white"
                   : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/75 dark:hover:text-white"
               }`}
             >
               Gain Staging
             </button>
             <button
+              ref={(el) => {
+                tabBtnRefs.current.eq = el;
+              }}
               type="button"
               role="tab"
               aria-selected={consoleTab === "eq"}
               onClick={() => setConsoleTab("eq")}
-              className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.14em] uppercase transition-all sm:px-3 ${
+              className={`relative z-10 inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.14em] uppercase transition-colors duration-250 sm:px-3 ${
                 consoleTab === "eq"
-                  ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                  ? "text-white"
                   : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/75 dark:hover:text-white"
               }`}
             >
@@ -276,7 +357,7 @@ export function MixerConsole({
               {eqActiveOnMix && (
                 <span
                   aria-hidden="true"
-                  className={`h-1.5 w-1.5 rounded-full ${
+                  className={`h-1.5 w-1.5 rounded-full transition-colors duration-250 ${
                     consoleTab === "eq"
                       ? "bg-white"
                       : "bg-[#1348d8] dark:bg-[#60a5fa]"
@@ -285,28 +366,53 @@ export function MixerConsole({
               )}
             </button>
             <button
+              ref={(el) => {
+                tabBtnRefs.current.pan = el;
+              }}
               type="button"
               role="tab"
               id="mixer-pan-tab"
               aria-controls="mixer-pan-panel"
               aria-selected={consoleTab === "pan"}
               onClick={() => setConsoleTab("pan")}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.14em] uppercase transition-all sm:px-3 ${
+              className={`relative z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-full px-2 py-1 text-[10.5px] font-semibold tracking-[0.14em] uppercase transition-colors duration-250 sm:px-3 ${
                 consoleTab === "pan"
-                  ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                  ? "text-white"
                   : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/75 dark:hover:text-white"
               }`}
             >
               <span>Panning</span>
-              {panActive && <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${
-                consoleTab === "pan" ? "bg-white" : "bg-[#1348d8] dark:bg-[#60a5fa]"
-              }`} />}
+              {panActive && (
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full transition-colors duration-250 ${
+                    consoleTab === "pan" ? "bg-white" : "bg-[#1348d8] dark:bg-[#60a5fa]"
+                  }`}
+                />
+              )}
             </button>
           </div>
 
-          {mix && (
-            <span className="meta-tracked rounded-full bg-[#0f172a]/8 px-2.5 py-0.5 text-[#434d63] dark:border dark:border-white/15 dark:bg-white/10 dark:text-blue-100/85">
-              {hasUnsavedChanges ? "Manual Diubah" : "Prediksi AI"}
+          {activeTabStatus && (
+            <span
+              className="inline-flex items-center border-l border-[#0f172a]/12 pl-2.5 dark:border-white/16"
+              aria-live="polite"
+            >
+              <span
+                className={`text-[10.5px] font-semibold tracking-[0.16em] uppercase transition-colors duration-250 ${
+                  activeTabStatus === "manual"
+                    ? "text-[#b45309] dark:text-[#fcd34d]"
+                    : activeTabStatus === "ai"
+                      ? "text-[#1348d8] dark:text-[#93c5fd]"
+                      : "text-[#64708a] dark:text-blue-200/55"
+                }`}
+              >
+                {activeTabStatus === "manual"
+                  ? "Manual"
+                  : activeTabStatus === "ai"
+                    ? "AI"
+                    : "Bypass"}
+              </span>
             </span>
           )}
         </div>
@@ -329,8 +435,8 @@ export function MixerConsole({
           )}
           <button
             type="button"
-            disabled={!differsFromAI || isRerendering}
-            onClick={onResetToAI}
+            disabled={!activeTabDiffersFromAI || isRerendering}
+            onClick={() => onResetToAI(consoleTab)}
             className="cursor-pointer text-[11px] font-semibold tracking-[0.16em] text-[#1348d8] uppercase transition-colors hover:text-[#0f3ab3] disabled:cursor-not-allowed disabled:text-[#8b95ab] dark:text-[#93c5fd] dark:hover:text-white dark:disabled:text-blue-200/30"
           >
             Reset
@@ -343,10 +449,10 @@ export function MixerConsole({
         {/* Panel 1: Stage 1 Gain Staging */}
         <div
           aria-hidden={consoleTab !== "gain"}
-          className={`col-start-1 row-start-1 flex flex-col transition-opacity duration-200 ${
+          className={`col-start-1 row-start-1 flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             consoleTab === "gain"
-              ? "opacity-100"
-              : "pointer-events-none invisible opacity-0"
+              ? "translate-y-0 opacity-100"
+              : "pointer-events-none invisible translate-y-1.5 opacity-0"
           }`}
         >
           {/* Smooth Cobalt Gain Curve Panel */}
@@ -437,9 +543,38 @@ export function MixerConsole({
               {gainPoints.map((pt) => {
                 const isActive = mix ? mix.active_mask[pt.stem] : true;
                 const gainVal = mix ? draftGains[pt.stem] : 0;
+                const aiGainVal = mix ? (mix.ai_gains_db[pt.stem] ?? 0) : 0;
+                const isManual = mix !== null && Math.abs(gainVal - aiGainVal) > 0.04;
+                const aiY = valueToY(aiGainVal, GAIN_MIN, GAIN_MAX, topPad, plotH);
                 const meta = STEM_META[pt.stem];
+                const accentStroke = isManual
+                  ? isDark
+                    ? "#fbbf24"
+                    : "#d97706"
+                  : isDark
+                    ? "#93c5fd"
+                    : "#1348d8";
+                const accentText = isManual
+                  ? isDark
+                    ? "#fcd34d"
+                    : "#b45309"
+                  : isDark
+                    ? "#bfdbfe"
+                    : "#1348d8";
                 return (
                   <g key={pt.stem}>
+                    {isManual && isActive && (
+                      <circle
+                        cx={pt.x}
+                        cy={aiY}
+                        r={3.5}
+                        fill="none"
+                        stroke={isDark ? "rgba(147,197,253,0.45)" : "rgba(19,72,216,0.32)"}
+                        strokeWidth="1.5"
+                        strokeDasharray="2 2"
+                        className="pointer-events-none"
+                      />
+                    )}
                     <text
                       x={pt.x}
                       y={Math.max(12, pt.y - 12)}
@@ -447,16 +582,10 @@ export function MixerConsole({
                       fontSize="10"
                       fontWeight="600"
                       fill={
-                        isDark
-                          ? mix
-                            ? isActive
-                              ? "#bfdbfe"
-                              : "rgba(191,219,254,0.45)"
-                            : "rgba(191,219,254,0.55)"
-                          : mix
-                            ? isActive
-                              ? "#1348d8"
-                              : "#6b758c"
+                        mix && isActive
+                          ? accentText
+                          : isDark
+                            ? "rgba(191,219,254,0.45)"
                             : "#6b758c"
                       }
                       fontFamily="var(--font-mono)"
@@ -483,16 +612,14 @@ export function MixerConsole({
                       r={6.5}
                       fill={isDark ? "#0b1d54" : "#ffffff"}
                       stroke={
-                        isDark
-                          ? isActive
-                            ? "#93c5fd"
-                            : "rgba(255,255,255,0.35)"
-                          : isActive
-                            ? "#1348d8"
+                        isActive
+                          ? accentStroke
+                          : isDark
+                            ? "rgba(255,255,255,0.35)"
                             : "#9aa3b8"
                       }
                       strokeWidth="2.5"
-                      filter={isActive ? "url(#nodeGlow)" : undefined}
+                      filter={isActive && !isManual ? "url(#nodeGlow)" : undefined}
                       className="pointer-events-none"
                     />
                     <circle
@@ -500,12 +627,14 @@ export function MixerConsole({
                       cy={pt.y}
                       r={3}
                       fill={
-                        isDark
-                          ? isActive
-                            ? "#ffffff"
-                            : "rgba(255,255,255,0.4)"
-                          : isActive
-                            ? "#1348d8"
+                        isActive
+                          ? isManual
+                            ? accentStroke
+                            : isDark
+                              ? "#ffffff"
+                              : "#1348d8"
+                          : isDark
+                            ? "rgba(255,255,255,0.4)"
                             : "#9aa3b8"
                       }
                       className="pointer-events-none"
@@ -535,8 +664,17 @@ export function MixerConsole({
               const meta = STEM_META[stemKey];
               const isActive = mix ? mix.active_mask[stemKey] : false;
               const gainVal = mix ? draftGains[stemKey] : 0;
+              const isManual =
+                mix !== null && Math.abs(gainVal - (mix.ai_gains_db[stemKey] ?? 0)) > 0.04;
               const balancePred = mix?.balance_pred_db?.[stemKey] ?? null;
               const pct = ((gainVal - GAIN_MIN) / (GAIN_MAX - GAIN_MIN)) * 100;
+              const fillColor = isManual
+                ? isDark
+                  ? "#fbbf24"
+                  : "#d97706"
+                : isDark
+                  ? "#60a5fa"
+                  : "#1348d8";
 
               return (
                 <div
@@ -548,9 +686,11 @@ export function MixerConsole({
                       {meta.label}
                     </span>
                     <span
-                      className={`shrink-0 font-mono-num text-[11px] font-semibold tabular-nums ${
+                      className={`shrink-0 font-mono-num text-[11px] font-semibold tabular-nums transition-colors ${
                         mix && isActive
-                          ? "text-[#1348d8] dark:text-[#93c5fd]"
+                          ? isManual
+                            ? "text-[#b45309] dark:text-[#fcd34d]"
+                            : "text-[#1348d8] dark:text-[#93c5fd]"
                           : "text-[#59647d] dark:text-blue-200/55"
                       }`}
                     >
@@ -569,23 +709,29 @@ export function MixerConsole({
                     onChange={(e) =>
                       onDraftGainChange(stemKey, Number(e.target.value))
                     }
-                    className="cobalt-slider mt-2.5 min-w-0 w-full"
+                    className={`cobalt-slider mt-2.5 min-w-0 w-full ${isManual ? "manual-slider" : ""}`}
                     style={{
                       background: isDark
-                        ? `linear-gradient(to right, #60a5fa ${pct}%, rgba(255,255,255,0.2) ${pct}%)`
-                        : `linear-gradient(to right, #1348d8 ${pct}%, rgba(15,23,42,0.14) ${pct}%)`,
+                        ? `linear-gradient(to right, ${fillColor} ${pct}%, rgba(255,255,255,0.2) ${pct}%)`
+                        : `linear-gradient(to right, ${fillColor} ${pct}%, rgba(15,23,42,0.14) ${pct}%)`,
                     }}
                   />
 
-                  <div className="mt-2 flex items-center justify-between text-[10px] text-[#59647d] dark:text-blue-200/55">
+                  <div className="mt-2 flex min-h-[15px] items-center justify-between text-[10px] text-[#59647d] dark:text-blue-200/55">
                     <span>
                       {balancePred !== null
                         ? `r ${balancePred > 0 ? "+" : ""}${balancePred.toFixed(1)}`
-                        : "Siap"}
+                        : ""}
                     </span>
-                    <span className="uppercase tracking-[0.1em]">
-                      {mix ? (isActive ? "Aktif" : "Silent") : "Menunggu"}
-                    </span>
+                    {mix && (
+                      <span
+                        className={`uppercase tracking-[0.1em] ${
+                          isManual ? "font-semibold text-[#b45309] dark:text-[#fcd34d]" : ""
+                        }`}
+                      >
+                        {isManual ? "Manual" : isActive ? "Aktif" : "Silent"}
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -596,10 +742,10 @@ export function MixerConsole({
         {/* Panel 2: Stage 2 3-Band EQ */}
         <div
           aria-hidden={consoleTab !== "eq"}
-          className={`col-start-1 row-start-1 flex flex-col transition-opacity duration-200 ${
+          className={`col-start-1 row-start-1 flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             consoleTab === "eq"
-              ? "opacity-100"
-              : "pointer-events-none invisible opacity-0"
+              ? "translate-y-0 opacity-100"
+              : "pointer-events-none invisible translate-y-1.5 opacity-0"
           }`}
         >
           {/* Interactive 3-Band EQ Curve Panel (per selected stem) */}
@@ -629,9 +775,9 @@ export function MixerConsole({
                 {mix
                   ? mix.enable_eq
                     ? `${mix.eq_auto_tone_gamma > 0.01 ? "Auto-Tone" : "Prompt-Only"} · ±9 dB`
-                    : "Bypass · Edit manual lalu Terapkan"
+                    : "±9 dB"
                   : enableEq
-                    ? "Siap · ±9 dB"
+                    ? "±9 dB"
                     : "EQ Nonaktif"}
               </span>
             </div>
@@ -722,9 +868,38 @@ export function MixerConsole({
               {eqBandPoints.map((pt) => {
                 const isActive = mix ? mix.active_mask[selectedEqStem] : true;
                 const val = draftEq[selectedEqStem]?.[pt.band] ?? 0;
+                const aiVal = mix?.ai_eq_db?.[selectedEqStem]?.[pt.band] ?? 0;
+                const isManual = mix !== null && Math.abs(val - aiVal) > 0.04;
+                const aiY = valueToY(aiVal, EQ_MIN, EQ_MAX, eqTopPad, eqPlotH);
                 const bMeta = EQ_BAND_META[pt.band];
+                const accentStroke = isManual
+                  ? isDark
+                    ? "#fbbf24"
+                    : "#d97706"
+                  : isDark
+                    ? "#93c5fd"
+                    : "#1348d8";
+                const accentText = isManual
+                  ? isDark
+                    ? "#fcd34d"
+                    : "#b45309"
+                  : isDark
+                    ? "#bfdbfe"
+                    : "#1348d8";
                 return (
                   <g key={pt.band}>
+                    {isManual && isActive && (
+                      <circle
+                        cx={pt.x}
+                        cy={aiY}
+                        r={3.2}
+                        fill="none"
+                        stroke={isDark ? "rgba(147,197,253,0.45)" : "rgba(19,72,216,0.32)"}
+                        strokeWidth="1.5"
+                        strokeDasharray="2 2"
+                        className="pointer-events-none"
+                      />
+                    )}
                     <text
                       x={pt.x}
                       y={Math.max(11, pt.y - 11)}
@@ -732,12 +907,10 @@ export function MixerConsole({
                       fontSize="10"
                       fontWeight="600"
                       fill={
-                        isDark
-                          ? mix && isActive
-                            ? "#bfdbfe"
-                            : "rgba(191,219,254,0.5)"
-                          : mix && isActive
-                            ? "#1348d8"
+                        mix && isActive
+                          ? accentText
+                          : isDark
+                            ? "rgba(191,219,254,0.5)"
                             : "#6b758c"
                       }
                       fontFamily="var(--font-mono)"
@@ -764,16 +937,14 @@ export function MixerConsole({
                       r={6}
                       fill={isDark ? "#0b1d54" : "#ffffff"}
                       stroke={
-                        isDark
-                          ? isActive
-                            ? "#93c5fd"
-                            : "rgba(255,255,255,0.35)"
-                          : isActive
-                            ? "#1348d8"
+                        isActive
+                          ? accentStroke
+                          : isDark
+                            ? "rgba(255,255,255,0.35)"
                             : "#9aa3b8"
                       }
                       strokeWidth="2.4"
-                      filter={isActive ? "url(#eqNodeGlow)" : undefined}
+                      filter={isActive && !isManual ? "url(#eqNodeGlow)" : undefined}
                       className="pointer-events-none"
                     />
                     <circle
@@ -781,12 +952,14 @@ export function MixerConsole({
                       cy={pt.y}
                       r={2.8}
                       fill={
-                        isDark
-                          ? isActive
-                            ? "#ffffff"
-                            : "rgba(255,255,255,0.4)"
-                          : isActive
-                            ? "#1348d8"
+                        isActive
+                          ? isManual
+                            ? accentStroke
+                            : isDark
+                              ? "#ffffff"
+                              : "#1348d8"
+                          : isDark
+                            ? "rgba(255,255,255,0.4)"
                             : "#9aa3b8"
                       }
                       className="pointer-events-none"
@@ -817,6 +990,11 @@ export function MixerConsole({
               const isActive = mix ? mix.active_mask[stemKey] : false;
               const isFocused = selectedEqStem === stemKey;
               const bands = draftEq[stemKey] ?? { low: 0, mid: 0, high: 0 };
+              const stemHasManualEq =
+                mix !== null &&
+                EQ_BAND_ORDER.some(
+                  (b) => Math.abs((bands[b] ?? 0) - (mix.ai_eq_db?.[stemKey]?.[b] ?? 0)) > 0.04
+                );
 
               return (
                 <div
@@ -832,15 +1010,32 @@ export function MixerConsole({
                     <span className="truncate text-[11px] font-semibold text-[#111626] dark:text-white">
                       {meta.label}
                     </span>
-                    <span className="shrink-0 text-[9px] font-semibold tracking-[0.08em] text-[#59647d] uppercase dark:text-blue-200/55">
-                      {mix ? (isActive ? "EQ" : "Silent") : "Siap"}
-                    </span>
+                    {mix && (
+                      <span
+                        className={`shrink-0 text-[9px] font-semibold tracking-[0.08em] uppercase ${
+                          stemHasManualEq
+                            ? "text-[#b45309] dark:text-[#fcd34d]"
+                            : "text-[#59647d] dark:text-blue-200/55"
+                        }`}
+                      >
+                        {stemHasManualEq ? "Manual" : isActive ? "EQ" : "Silent"}
+                      </span>
+                    )}
                   </div>
 
                   <div className="space-y-2">
                     {EQ_BAND_ORDER.map((bandKey) => {
                       const val = bands[bandKey] ?? 0;
+                      const aiVal = mix?.ai_eq_db?.[stemKey]?.[bandKey] ?? 0;
+                      const isBandManual = mix !== null && Math.abs(val - aiVal) > 0.04;
                       const pct = ((val - EQ_MIN) / (EQ_MAX - EQ_MIN)) * 100;
+                      const fillColor = isBandManual
+                        ? isDark
+                          ? "#fbbf24"
+                          : "#d97706"
+                        : isDark
+                          ? "#60a5fa"
+                          : "#1348d8";
                       const bMeta = EQ_BAND_META[bandKey];
                       return (
                         <div key={bandKey} className="flex min-w-0 items-center gap-1.5">
@@ -859,17 +1054,19 @@ export function MixerConsole({
                             onChange={(e) =>
                               onDraftEqChange(stemKey, bandKey, Number(e.target.value))
                             }
-                            className="cobalt-slider min-w-0 w-full flex-1"
+                            className={`cobalt-slider min-w-0 w-full flex-1 ${isBandManual ? "manual-slider" : ""}`}
                             style={{
                               background: isDark
-                                ? `linear-gradient(to right, #60a5fa ${pct}%, rgba(255,255,255,0.2) ${pct}%)`
-                                : `linear-gradient(to right, #1348d8 ${pct}%, rgba(15,23,42,0.14) ${pct}%)`,
+                                ? `linear-gradient(to right, ${fillColor} ${pct}%, rgba(255,255,255,0.2) ${pct}%)`
+                                : `linear-gradient(to right, ${fillColor} ${pct}%, rgba(15,23,42,0.14) ${pct}%)`,
                             }}
                           />
                           <span
-                            className={`w-8 shrink-0 text-right font-mono-num text-[9.5px] font-semibold tabular-nums ${
+                            className={`w-8 shrink-0 text-right font-mono-num text-[9.5px] font-semibold tabular-nums transition-colors ${
                               mix && isActive
-                                ? "text-[#1348d8] dark:text-[#93c5fd]"
+                                ? isBandManual
+                                  ? "text-[#b45309] dark:text-[#fcd34d]"
+                                  : "text-[#1348d8] dark:text-[#93c5fd]"
                                 : "text-[#59647d] dark:text-blue-200/50"
                             }`}
                           >
@@ -891,8 +1088,10 @@ export function MixerConsole({
           role="tabpanel"
           aria-labelledby="mixer-pan-tab"
           aria-hidden={consoleTab !== "pan"}
-          className={`col-start-1 row-start-1 flex flex-col transition-opacity duration-200 ${
-            consoleTab === "pan" ? "opacity-100" : "pointer-events-none invisible opacity-0"
+          className={`col-start-1 row-start-1 flex flex-col transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            consoleTab === "pan"
+              ? "translate-y-0 opacity-100"
+              : "pointer-events-none invisible translate-y-1.5 opacity-0"
           }`}
         >
           <div className="soft-row flex flex-1 flex-col justify-center rounded-2xl px-4 py-3">
@@ -902,8 +1101,8 @@ export function MixerConsole({
                 {mix
                   ? mix.enable_pan
                     ? `${panModelLabel} · ${PAN_MODE_LABELS[mix.pan_mode]}`
-                    : "Bypass · Edit manual lalu Terapkan"
-                  : "Siap · L-C-R & Width"}
+                    : "L-C-R & Width"
+                  : "L-C-R & Width"}
               </span>
             </div>
             <div className="mt-3 grid grid-cols-3 pl-12 text-center font-mono-num text-[10px] text-[#59647d] dark:text-blue-200/55" aria-hidden="true">
@@ -932,35 +1131,63 @@ export function MixerConsole({
             {!mix && <p className="mt-3 text-[11px] text-[#59647d] dark:text-blue-200/60">Buat mix terlebih dahulu untuk mengatur pan &amp; stereo width.</p>}
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {STEM_ORDER.map((stem) => (
-              <div key={stem} className="soft-row min-w-0 space-y-1.5 rounded-2xl px-2.5 py-3">
-                <span className="block truncate text-[11px] font-semibold text-[#111626] dark:text-white">{STEM_META[stem].label}</span>
-                {SPATIAL_CONTROLS.map(({ key, label, min, max }) => {
-                  const value = draftPanning[key][stem];
-                  const display = key === "pans" ? panLabel(value) : `${Math.round(100 * value)}%`;
-                  return (
-                    <label key={key} className="block">
-                      <span className="flex items-center justify-between text-[10px] text-[#59647d] dark:text-blue-200/65">
-                        <span>{label}</span>
-                        <span className="font-mono-num text-[#1348d8] dark:text-[#93c5fd]">{display}</span>
+            {STEM_ORDER.map((stem) => {
+              const stemHasManualPan =
+                mix !== null &&
+                SPATIAL_CONTROLS.some(
+                  ({ key }) => Math.abs(draftPanning[key][stem] - originalPanning[key][stem]) > 0.005
+                );
+              return (
+                <div key={stem} className="soft-row min-w-0 space-y-1.5 rounded-2xl px-2.5 py-3">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-[11px] font-semibold text-[#111626] dark:text-white">
+                      {STEM_META[stem].label}
+                    </span>
+                    {stemHasManualPan && (
+                      <span className="shrink-0 text-[9px] font-semibold tracking-[0.08em] text-[#b45309] uppercase dark:text-[#fcd34d]">
+                        Manual
                       </span>
-                      <input
-                        type="range"
-                        aria-label={`${label} ${STEM_META[stem].label}`}
-                        aria-valuetext={display}
-                        min={min}
-                        max={max}
-                        step={0.01}
-                        disabled={!mix || !mix.active_mask[stem] || isRerendering}
-                        value={value}
-                        onChange={(event) => onDraftPanChange(key, stem, Number(event.target.value))}
-                        className="cobalt-slider mt-1.5 w-full min-w-0"
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-            ))}
+                    )}
+                  </div>
+                  {SPATIAL_CONTROLS.map(({ key, label, min, max }) => {
+                    const value = draftPanning[key][stem];
+                    const refValue = originalPanning[key][stem];
+                    const isControlManual = mix !== null && Math.abs(value - refValue) > 0.005;
+                    const display = key === "pans" ? panLabel(value) : `${Math.round(100 * value)}%`;
+                    return (
+                      <label key={key} className="block">
+                        <span className="flex items-center justify-between text-[10px] text-[#59647d] dark:text-blue-200/65">
+                          <span>{label}</span>
+                          <span
+                            className={`font-mono-num font-semibold transition-colors ${
+                              isControlManual
+                                ? "text-[#b45309] dark:text-[#fcd34d]"
+                                : "text-[#1348d8] dark:text-[#93c5fd]"
+                            }`}
+                          >
+                            {display}
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          aria-label={`${label} ${STEM_META[stem].label}`}
+                          aria-valuetext={display}
+                          min={min}
+                          max={max}
+                          step={0.01}
+                          disabled={!mix || !mix.active_mask[stem] || isRerendering}
+                          value={value}
+                          onChange={(event) => onDraftPanChange(key, stem, Number(event.target.value))}
+                          className={`cobalt-slider mt-1.5 w-full min-w-0 ${
+                            isControlManual ? "manual-slider" : ""
+                          }`}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

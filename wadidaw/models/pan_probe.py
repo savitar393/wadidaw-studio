@@ -95,6 +95,24 @@ class TrainableIndoBertSpatialTextBranch(nn.Module):
         self.use_gate = bool(config.get("use_gate", True))
         self.gate_threshold = float(config.get("gate_threshold", 0.5))
         self.control_gate = nn.Linear(256, 8) if self.use_gate else None
+        freeze_layers = int(config.get("freeze_bert_layers", 0) or 0)
+        if freeze_layers > 0:
+            self._freeze_bottom_bert_layers(freeze_layers)
+
+    def _freeze_bottom_bert_layers(self, n_layers: int) -> None:
+        """Freeze embeddings and bottom transformer layers while keeping at least one top layer trainable."""
+        encoder = getattr(self.model, "encoder", None)
+        layers = getattr(encoder, "layer", None)
+        if layers is None or len(layers) <= 1:
+            return
+        n_freeze = min(int(n_layers), len(layers) - 1)
+        if n_freeze <= 0:
+            return
+        embeddings = getattr(self.model, "embeddings", None)
+        if embeddings is not None:
+            embeddings.requires_grad_(False)
+        for layer in layers[:n_freeze]:
+            layer.requires_grad_(False)
 
     def forward_with_gate(self, prompts, device):
         prompt_list = list(prompts)
@@ -138,7 +156,8 @@ class PanProbeModel(nn.Module):
         self.encoder_name = encoder
         self.config = {
             "text_model": DEFAULT_TEXT_MODEL,
-            "dropout": 0.15,
+            "dropout": 0.30,
+            "freeze_bert_layers": 6,
             "use_gate": True,
             "gate_threshold": 0.5,
             **(config or {}),
@@ -211,13 +230,17 @@ class PanProbeModel(nn.Module):
 
     def build_param_groups(self):
         pretrained = {id(p) for p in self.text.model.parameters()}
+        text_all = {id(p) for p in self.text.parameters()}
         bert_params = [p for p in self.text.model.parameters() if p.requires_grad]
-        other_params = [p for p in self.parameters() if p.requires_grad and id(p) not in pretrained]
+        text_head_params = [p for p in self.text.parameters() if p.requires_grad and id(p) not in pretrained]
+        audio_params = [p for p in self.parameters() if p.requires_grad and id(p) not in text_all]
         groups = []
         if bert_params:
-            groups.append({"params": bert_params, "lr": 4e-5, "weight_decay": 0.01})
-        if other_params:
-            groups.append({"params": other_params, "lr": 0.001, "weight_decay": 0.001})
+            groups.append({"params": bert_params, "lr": 2.5e-5, "weight_decay": 0.03})
+        if text_head_params:
+            groups.append({"params": text_head_params, "lr": 6e-4, "weight_decay": 0.01})
+        if audio_params:
+            groups.append({"params": audio_params, "lr": 1e-3, "weight_decay": 1e-3})
         return groups
 
     def payload(self):
@@ -262,9 +285,14 @@ def compute_pan_loss(pred, audio, intent, mask, ref_mean, neutral, gamma=DEFAULT
     if gate_logits is not None and raw_intent is not None:
         m3 = mask.float().unsqueeze(-1)  # (B, 4, 1)
         requested = (intent.abs() > 1e-4).float()  # (B, 4, 2)
-        gate_w = m3 * (1.0 + 0.75 * neutral.float().view(-1, 1, 1))
-        bce = F.binary_cross_entropy_with_logits(gate_logits, requested, reduction="none")
-        loss_gate = (bce * gate_w).sum() / (gate_w.sum() * 2.0).clamp_min(1.0)
+        # Label smoothing prevents extreme logit saturation on unseen phrasings.
+        eps = 0.05
+        smooth_requested = requested * (1.0 - 2.0 * eps) + eps
+        # Balance sparse positive axes (~19%) against negative/neutral axes without shifting 0.05/0.95 optima.
+        axis_w = torch.where(requested > 0.5, 2.0, 1.0 + 0.25 * neutral.float().view(-1, 1, 1))
+        gate_w = m3 * axis_w  # (B, 4, 2)
+        bce = F.binary_cross_entropy_with_logits(gate_logits, smooth_requested, reduction="none")
+        loss_gate = (bce * gate_w).sum() / gate_w.sum().clamp_min(1.0)
 
         req_mask = m3 * requested
         if req_mask.sum() > 0:
@@ -273,7 +301,7 @@ def compute_pan_loss(pred, audio, intent, mask, ref_mean, neutral, gamma=DEFAULT
         else:
             loss_raw = gate_logits.new_zeros(())
 
-        total = total + 0.5 * loss_gate + 0.75 * loss_raw
+        total = total + 0.6 * loss_gate + 0.75 * loss_raw
 
     return total
 

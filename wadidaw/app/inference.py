@@ -666,6 +666,7 @@ def predict_and_render_mix(
     analysis_start_sec: float = 0.0,
     max_render_duration_sec: float | None = None,
     *,
+    render_start_sec: float | None = None,
     analysis_mode: str | None = None,
     analysis_end_sec: float | None = None,
     analysis_intervals_sec: Sequence[tuple[float, float]] | None = None,
@@ -715,11 +716,15 @@ def predict_and_render_mix(
     )
 
     render_start = 0
-    # Slice render preview window around the first active analysis segment when max_render_duration_sec is capped
+    # Slice render preview window around requested start (or first active analysis window) when capped
     if max_render_duration_sec is not None and max_render_duration_sec > 0:
         render_frames = min(full_frames, int(round(max_render_duration_sec * sr)))
         if render_frames < full_frames:
-            render_start = min(window_starts[0], max(0, full_frames - render_frames))
+            if render_start_sec is not None:
+                requested_start = max(0, int(round(float(render_start_sec) * sr)))
+                render_start = min(requested_start, max(0, full_frames - render_frames))
+            else:
+                render_start = min(window_starts[0], max(0, full_frames - render_frames))
             stems_stereo = {
                 name: stems_full[name][render_start : render_start + render_frames]
                 for name in STEM_NAMES

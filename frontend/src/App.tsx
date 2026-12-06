@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { AudioABPlayer } from "./components/AudioABPlayer";
+import { CreditsButtonAndOverlay } from "./components/CreditsOverlay";
 import { ExplorePage } from "./components/ExplorePage";
 import { LibraryPage } from "./components/LibraryPage";
 import { MixerConsole } from "./components/MixerConsole";
 import { ProfilePage } from "./components/ProfilePage";
 import { PresetPromptsCard, PromptComposer } from "./components/PromptComposer";
+import { ShareMixModal } from "./components/ShareMixModal";
 import { SoundSettingsCard } from "./components/SoundSettingsCard";
 import { StudioDock } from "./components/StudioDock";
 import { TopBar } from "./components/TopBar";
@@ -13,6 +15,8 @@ import {
   ApiError,
   createMix,
   createSeparation,
+  deleteServerNotification,
+  fetchAdminOverview,
   fetchCurrentUser,
   fetchEqModels,
   fetchHealth,
@@ -20,11 +24,14 @@ import {
   fetchPanModels,
   fetchPresets,
   fetchSeparation,
+  fetchServerNotifications,
   getStoredToken,
+  markServerNotificationsRead,
   rerenderMix,
   saveGuestFavorite,
   setLibraryFavorite,
   setStoredToken,
+  submitResultFeedback,
 } from "./lib/api";
 import {
   STEM_ORDER,
@@ -35,6 +42,7 @@ import {
   type DemoTrackInfo,
   type EqBandKey,
   type EqMap,
+  type FeedbackRating,
   type HealthResponse,
   type ManualInterval,
   type MixHistoryItem,
@@ -43,12 +51,36 @@ import {
   type PanControls,
   type PanMode,
   type PageTab,
-  type PromptRecipe,
   type SeparationJob,
+  type ServerNotificationItem,
+  type SharedMixPost,
   type SourceMode,
   type StemKey,
+  type StudioNotification,
   type UserPublic,
 } from "./types/api";
+
+function parseProfileHash(hash: string): string | null {
+  const m = hash.match(/^#\/?@([a-zA-Z0-9_.]{3,24})$/);
+  return m ? m[1].toLowerCase() : null;
+}
+
+function mapServerNotification(item: ServerNotificationItem): StudioNotification {
+  return {
+    id: `srv-${item.id}`,
+    serverId: item.id,
+    title: item.title,
+    detail: item.detail,
+    kind: item.kind === "system" ? "info" : item.kind,
+    actorUsername: item.actor_username,
+    actorDisplayName: item.actor_display_name,
+    actorAvatarUrl: item.actor_avatar_url,
+    actorAvatarColor: item.actor_avatar_color,
+    postId: item.post_id,
+    createdAt: Math.round(item.created_at * 1000),
+    read: item.is_read,
+  };
+}
 
 function detectStemKeyFromFilename(filename: string): StemKey | null {
   const lower = filename.toLowerCase();
@@ -81,7 +113,12 @@ function readAudioFileDuration(file: File): Promise<number> {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<PageTab>("home");
+  const [viewingCreatorUsername, setViewingCreatorUsername] = useState<string | null>(() =>
+    typeof window !== "undefined" ? parseProfileHash(window.location.hash) : null
+  );
+  const [activeTab, setActiveTab] = useState<PageTab>(() =>
+    typeof window !== "undefined" && parseProfileHash(window.location.hash) ? "explore" : "home"
+  );
   const [currentUser, setCurrentUser] = useState<UserPublic | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
@@ -92,6 +129,60 @@ export default function App() {
   });
   const [isScrolled, setIsScrolled] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeTabRef = useRef<PageTab>(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  const [sessionNotifications, setSessionNotifications] = useState<StudioNotification[]>([]);
+  const [serverNotifications, setServerNotifications] = useState<StudioNotification[]>([]);
+  const pushNotification = useCallback(
+    (title: string, detail: string, kind: StudioNotification["kind"] = "info") => {
+      const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setSessionNotifications((prev) => [
+        { id, title, detail, kind, createdAt: Date.now(), read: false },
+        ...prev.slice(0, 14),
+      ]);
+    },
+    []
+  );
+
+  const refreshServerNotifications = useCallback(async () => {
+    if (!getStoredToken()) {
+      setServerNotifications([]);
+      return;
+    }
+    try {
+      const rows = await fetchServerNotifications();
+      setServerNotifications(rows.map(mapServerNotification));
+    } catch {
+      // Ignore transient network errors when polling notifications
+    }
+  }, []);
+
+  const refreshCurrentUser = useCallback(async () => {
+    if (!getStoredToken()) return;
+    try {
+      const me = await fetchCurrentUser();
+      setCurrentUser(me);
+    } catch {
+      // Keep current user snapshot on transient failures
+    }
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const uname = parseProfileHash(window.location.hash);
+      if (uname) {
+        setViewingCreatorUsername(uname);
+        setActiveTab("explore");
+      } else {
+        setViewingCreatorUsername(null);
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -114,7 +205,6 @@ export default function App() {
   const [panModelId, setPanModelId] = useState("dsp");
   const [panMode, setPanMode] = useState<PanMode>("prompt_only");
   const [presetPrompts, setPresetPrompts] = useState<string[]>([]);
-  const [promptRecipes, setPromptRecipes] = useState<PromptRecipe[]>([]);
   const [demoTracks, setDemoTracks] = useState<DemoTrackInfo[]>([]);
   const [apiError, setApiError] = useState<string | null>(null);
 
@@ -143,6 +233,7 @@ export default function App() {
     { id: "seg-1", startSec: 0, endSec: 24 },
   ]);
   const [maxRenderDurationSec, setMaxRenderDurationSec] = useState<number | null>(30);
+  const [previewRange, setPreviewRange] = useState<{ startSec: number; endSec: number } | null>(null);
   const [enableLimiter, setEnableLimiter] = useState<boolean>(true);
   const [targetPeakDbfs, setTargetPeakDbfs] = useState<number>(-1.0);
 
@@ -150,7 +241,12 @@ export default function App() {
   const [isRerendering, setIsRerendering] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [mixResult, setMixResult] = useState<MixResponse | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [savingFavorite, setSavingFavorite] = useState(false);
+  const [mixFeedbackRating, setMixFeedbackRating] = useState<-1 | 1 | null>(null);
+  const [savingMixFeedback, setSavingMixFeedback] = useState(false);
+  const [splitFeedbackRating, setSplitFeedbackRating] = useState<-1 | 1 | null>(null);
+  const [savingSplitFeedback, setSavingSplitFeedback] = useState(false);
   const pendingFavoriteMixId = useRef<string | null>(null);
   const [draftGains, setDraftGains] = useState<Record<StemKey, number>>({
     vocals: 0,
@@ -183,8 +279,10 @@ export default function App() {
         if (eqM.length > 0) {
           setSelectedEqModelId(eqM[0].id);
         }
+        if (panM.length > 0) {
+          setPanModelId(panM[0].id);
+        }
         setPresetPrompts(p.prompts);
-        setPromptRecipes(p.prompt_recipes ?? []);
         setDemoTracks(p.demo_tracks ?? []);
         if (p.demo_tracks && p.demo_tracks.length > 0) {
           setSelectedDemoSong(p.demo_tracks[0].name);
@@ -204,7 +302,36 @@ export default function App() {
       if (getStoredToken()) {
         try {
           const me = await fetchCurrentUser();
-          if (!cancelled) setCurrentUser(me);
+          if (!cancelled) {
+            setCurrentUser(me);
+            void refreshServerNotifications();
+            if (me.role === "admin") {
+              fetchAdminOverview()
+                .then((ov) => {
+                  if (cancelled) return;
+                  try {
+                    const key = "wadidaw_admin_seen_user_count";
+                    const prevRaw = localStorage.getItem(key);
+                    if (prevRaw !== null) {
+                      const prevCount = Number(prevRaw);
+                      if (Number.isFinite(prevCount) && ov.total_users > prevCount) {
+                        const diff = ov.total_users - prevCount;
+                        pushNotification(
+                          `${diff} Pengguna Baru Terdaftar`,
+                          `Total akun studio kini ${ov.total_users} pengguna. Tinjau role di halaman Profile.`,
+                          "info"
+                        );
+                      }
+                    } else {
+                      localStorage.setItem(key, String(ov.total_users));
+                    }
+                  } catch {
+                    // ignore storage errors
+                  }
+                })
+                .catch(() => {});
+            }
+          }
         } catch {
           setStoredToken(null);
         }
@@ -251,15 +378,33 @@ export default function App() {
       : null;
 
   const acceptSeparation = useCallback((job: SeparationJob) => {
-    setSeparation(job);
+    setSeparation((prev) => {
+      if (prev?.separation_id !== job.separation_id) {
+        setSplitFeedbackRating(null);
+      }
+      return job;
+    });
     setSeparationError(job.error);
     if (job.status === "ready") {
       setSeparatedEdits({});
       setSourceMode("separated");
       setCustomTrackTitle(null);
       setFormError(null);
+      if (activeTabRef.current !== "home") {
+        pushNotification(
+          "Pemisahan Stem Selesai",
+          "4 stem (Vocals, Drums, Bass, Other) sudah siap di-mix di halaman Home.",
+          "success"
+        );
+      }
+    } else if (job.status === "failed" && activeTabRef.current !== "home") {
+      pushNotification(
+        "Pemisahan Stem Gagal",
+        job.error || "Terjadi kendala saat memisahkan lagu.",
+        "warning"
+      );
     }
-  }, [setSourceMode]);
+  }, [setSourceMode, pushNotification]);
 
   useEffect(() => {
     if (!pendingSeparationId) return;
@@ -297,6 +442,7 @@ export default function App() {
     if (separationBusy || isSubmitting) return;
     setSongFile(file);
     setSeparation(null);
+    setSplitFeedbackRating(null);
     setSeparatedEdits({});
     if (mixSourceMode === "separated") setMixSourceMode("upload");
     setFormError(null);
@@ -337,6 +483,12 @@ export default function App() {
         const e = Math.max(s + minSpan, Math.min(seg.endSec, maxD));
         return { ...seg, startSec: s, endSec: e };
       });
+    });
+    setPreviewRange((prev) => {
+      if (!prev) return prev;
+      const s = Math.max(0, Math.min(prev.startSec, maxD - minSpan));
+      const e = Math.max(s + minSpan, Math.min(prev.endSec, maxD));
+      return { startSec: s, endSec: e };
     });
   }, [trackDurationSec]);
 
@@ -427,7 +579,14 @@ export default function App() {
           analysisMode === "manual"
             ? sortedIntervals.map((s) => [s.startSec, s.endSec] as [number, number])
             : null,
-        maxRenderDurationSec,
+        maxRenderDurationSec:
+          maxRenderDurationSec === null
+            ? null
+            : previewRange
+              ? Math.max(8, previewRange.endSec - previewRange.startSec)
+              : maxRenderDurationSec,
+        renderStartSec:
+          maxRenderDurationSec !== null && previewRange ? previewRange.startSec : null,
         enableLimiter,
         targetPeakDbfs,
         enableEq,
@@ -442,6 +601,7 @@ export default function App() {
         stems: sourceMode === "separated" ? separatedEdits : sourceMode === "upload" ? stems : undefined,
       });
       setMixResult(result);
+      setMixFeedbackRating(result.feedback_rating ?? null);
       setDraftGains({ ...result.gains_db });
       setDraftEq(cloneEqMap(result.eq_db));
       setOriginalPanning(copyPanControls(result));
@@ -531,6 +691,68 @@ export default function App() {
     return item;
   }
 
+  async function handleRateMix(nextRating: FeedbackRating) {
+    if (!mixResult || savingMixFeedback) return;
+    const prev = mixFeedbackRating;
+    setMixFeedbackRating(nextRating === 0 ? null : nextRating);
+    setSavingMixFeedback(true);
+    try {
+      await submitResultFeedback({
+        targetType: "mix",
+        targetId: mixResult.mix_id,
+        rating: nextRating,
+        historyId: mixResult.saved_history_id,
+        metadata: {
+          model_id: mixResult.model_id,
+          enable_eq: mixResult.enable_eq,
+          enable_pan: mixResult.enable_pan,
+        },
+      });
+    } catch (err) {
+      setMixFeedbackRating(prev);
+      setFormError(err instanceof Error ? err.message : "Gagal mengirim penilaian mix.");
+    } finally {
+      setSavingMixFeedback(false);
+    }
+  }
+
+  async function handleRateSplit(nextRating: FeedbackRating) {
+    if (!separation || separation.status !== "ready" || savingSplitFeedback) return;
+    const prev = splitFeedbackRating;
+    setSplitFeedbackRating(nextRating === 0 ? null : nextRating);
+    setSavingSplitFeedback(true);
+    try {
+      await submitResultFeedback({
+        targetType: "split",
+        targetId: separation.separation_id,
+        rating: nextRating,
+        metadata: {
+          duration_sec: separation.duration_sec,
+        },
+      });
+    } catch (err) {
+      setSplitFeedbackRating(prev);
+      setFormError(err instanceof Error ? err.message : "Gagal mengirim penilaian split.");
+    } finally {
+      setSavingSplitFeedback(false);
+    }
+  }
+
+  async function handleLibraryFeedback(item: MixHistoryItem, nextRating: FeedbackRating) {
+    await submitResultFeedback({
+      targetType: "mix",
+      targetId: `history:${item.id}`,
+      rating: nextRating,
+      historyId: item.id,
+      metadata: {
+        model_id: item.model_id,
+      },
+    });
+    if (mixResult?.saved_history_id === item.id) {
+      setMixFeedbackRating(nextRating === 0 ? null : nextRating);
+    }
+  }
+
   async function savePlayerFavorite(mix: MixResponse, user: UserPublic, favorite: boolean) {
     setSavingFavorite(true);
     setFormError(null);
@@ -548,6 +770,11 @@ export default function App() {
         } : current);
         setCurrentUser((current) =>
           current?.id === user.id ? { ...current, mix_count: current.mix_count + 1 } : current
+        );
+        pushNotification(
+          "Mix Tersimpan ke Library",
+          `"${item.track_title}" telah ditambahkan ke Library dan Favorites kamu.`,
+          "success"
         );
       } else {
         setFormError("Mix ini tersimpan di akun lain.");
@@ -569,15 +796,48 @@ export default function App() {
     void savePlayerFavorite(mixResult, currentUser, !mixResult.is_favorite);
   }
 
-  function handleAuthSuccess(user: UserPublic) {
+  function handleAuthSuccess(user: UserPublic, mode: "login" | "register") {
     setCurrentUser(user);
+    if (mode === "register") {
+      pushNotification(
+        "Selamat Datang di WadiDAW Studio",
+        `Akun ${user.display_name} (${user.role.toUpperCase()}) aktif. Semua hasil mix akan tersimpan otomatis di Library.`,
+        "info"
+      );
+    }
     const pendingMix = pendingFavoriteMixId.current;
     pendingFavoriteMixId.current = null;
     if (mixResult && mixResult.mix_id === pendingMix) {
       handleTabChange("home");
       void savePlayerFavorite(mixResult, user, true);
     }
+    void refreshServerNotifications();
   }
+
+  const handleAdminUsersLoaded = useCallback(
+    (loadedUsers: UserPublic[]) => {
+      try {
+        const key = "wadidaw_admin_seen_user_count";
+        const prevRaw = localStorage.getItem(key);
+        const count = loadedUsers.length;
+        if (prevRaw !== null) {
+          const prevCount = Number(prevRaw);
+          if (Number.isFinite(prevCount) && count > prevCount) {
+            const diff = count - prevCount;
+            pushNotification(
+              `${diff} Pengguna Baru Terdaftar`,
+              `Total akun studio kini ${count} pengguna. Tinjau role di panel User Management.`,
+              "info"
+            );
+          }
+        }
+        localStorage.setItem(key, String(count));
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [pushNotification]
+  );
 
   function handleDraftEqChange(stem: StemKey, band: EqBandKey, gainDb: number) {
     setDraftEq((prev) => ({
@@ -589,11 +849,15 @@ export default function App() {
     }));
   }
 
-  function handleResetToAI() {
+  function handleResetToAI(mode: "gain" | "eq" | "pan") {
     if (!mixResult) return;
-    setDraftGains({ ...mixResult.ai_gains_db });
-    setDraftEq(cloneEqMap(mixResult.ai_eq_db));
-    setDraftPanning(copyPanControls(originalPanning));
+    if (mode === "gain") {
+      setDraftGains({ ...mixResult.ai_gains_db });
+    } else if (mode === "eq") {
+      setDraftEq(cloneEqMap(mixResult.ai_eq_db));
+    } else {
+      setDraftPanning(copyPanControls(originalPanning));
+    }
   }
 
   function handleDraftPanChange(control: keyof PanControls, stem: StemKey, value: number) {
@@ -603,9 +867,7 @@ export default function App() {
     }));
   }
 
-  function handleTabChange(nextTab: PageTab) {
-    if (nextTab === activeTab) return;
-    setActiveTab(nextTab);
+  function scrollToTopSmooth() {
     setIsScrolled(false);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
@@ -613,15 +875,103 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function handleOpenTrackFromExplore(songName: string) {
-    setSourceMode("demo");
-    setSelectedDemoSong(songName);
-    setCustomTrackTitle(null);
-    handleTabChange("home");
+  function clearProfileHash() {
+    if (parseProfileHash(window.location.hash)) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
   }
 
-  function handleApplyPromptFromExplore(nextPrompt: string) {
-    setPrompt(nextPrompt);
+  function handleTabChange(nextTab: PageTab) {
+    if (nextTab === "explore" && activeTab === "explore" && viewingCreatorUsername) {
+      setViewingCreatorUsername(null);
+      clearProfileHash();
+      scrollToTopSmooth();
+      return;
+    }
+    if (nextTab === activeTab) return;
+    if (nextTab !== "explore") {
+      clearProfileHash();
+    }
+    setActiveTab(nextTab);
+    if (nextTab === "profile" && currentUser) {
+      void refreshCurrentUser();
+      void refreshServerNotifications();
+    }
+    scrollToTopSmooth();
+  }
+
+  function handleOpenCreatorProfile(username: string) {
+    const clean = username.trim().replace(/^@+/, "").toLowerCase();
+    if (!clean) return;
+    setViewingCreatorUsername(clean);
+    setActiveTab("explore");
+    if (window.location.hash !== `#/@${clean}`) {
+      window.location.hash = `/@${clean}`;
+    }
+    scrollToTopSmooth();
+  }
+
+  function handleCloseCreatorProfile() {
+    setViewingCreatorUsername(null);
+    clearProfileHash();
+    scrollToTopSmooth();
+  }
+
+  function handleMarkAllNotificationsRead() {
+    setSessionNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setServerNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (currentUser) {
+      void markServerNotificationsRead().catch(() => {});
+    }
+  }
+
+  function handleMarkSingleNotificationRead(notif: StudioNotification) {
+    if (notif.read) return;
+    if (notif.serverId !== undefined) {
+      setServerNotifications((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+      );
+      if (currentUser) {
+        void markServerNotificationsRead(notif.serverId).catch(() => {});
+      }
+    } else {
+      setSessionNotifications((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+      );
+    }
+  }
+
+  function handleDismissNotification(id: string) {
+    const serverTarget = serverNotifications.find((n) => n.id === id);
+    if (serverTarget?.serverId !== undefined) {
+      setServerNotifications((prev) => prev.filter((n) => n.id !== id));
+      if (currentUser) {
+        void deleteServerNotification(serverTarget.serverId).catch(() => {});
+      }
+    } else {
+      setSessionNotifications((prev) => prev.filter((n) => n.id !== id));
+    }
+  }
+
+  function handleTryPostInStudio(post: SharedMixPost) {
+    setPrompt(post.prompt);
+    setEnableEq(post.enable_eq);
+    setEnablePan(post.enable_pan);
+    setPanMode(post.pan_mode);
+    if (post.pan_model_id && panModels.some((m) => m.id === post.pan_model_id)) {
+      setPanModelId(post.pan_model_id);
+    }
+    if (post.eq_db) {
+      setDraftEq(cloneEqMap(post.eq_db));
+    }
+    if (post.pans || post.widths) {
+      const nextPan = copyPanControls({
+        pans: post.pans ?? undefined,
+        widths: post.widths ?? undefined,
+      });
+      setOriginalPanning(nextPan);
+      setDraftPanning(nextPan);
+    }
     handleTabChange("home");
   }
 
@@ -669,13 +1019,28 @@ export default function App() {
     );
     setSelectedEqModelId(savedEqModel?.id ?? eqModels[0]?.id ?? "auto");
     setDraftEq(cloneEqMap(item.eq_db));
+    if (item.pans || item.widths) {
+      const restoredPan = copyPanControls({
+        pans: item.pans ?? undefined,
+        widths: item.widths ?? undefined,
+      });
+      setOriginalPanning(restoredPan);
+      setDraftPanning(restoredPan);
+    }
     handleTabChange("home");
   }
 
   function handleLogout() {
     setStoredToken(null);
     setCurrentUser(null);
+    setSessionNotifications([]);
+    setServerNotifications([]);
   }
+
+  const notifications = [...serverNotifications, ...sessionNotifications].sort(
+    (a, b) => b.createdAt - a.createdAt
+  );
+  const unreadNotificationCount = notifications.filter((n) => !n.read).length;
 
   const demoSongs = demoTracks.map((t) => t.name);
 
@@ -891,6 +1256,16 @@ export default function App() {
                   favorite={Boolean(currentUser && mixResult?.saved_history_owner_id === currentUser.id && mixResult.is_favorite)}
                   savingFavorite={savingFavorite}
                   onToggleFavorite={handlePlayerFavorite}
+                  mixFeedbackRating={mixFeedbackRating}
+                  savingMixFeedback={savingMixFeedback}
+                  onRateMix={(rating) => void handleRateMix(rating)}
+                  onOpenShare={() => {
+                    if (!currentUser) {
+                      handleTabChange("profile");
+                      return;
+                    }
+                    setShareModalOpen(true);
+                  }}
                   trackTitle={trackTitle}
                   onTrackTitleChange={(next) =>
                     setCustomTrackTitle(next.trim().length > 0 ? next.trim() : null)
@@ -930,6 +1305,8 @@ export default function App() {
                   onManualIntervalsChange={setManualIntervals}
                   maxRenderDurationSec={maxRenderDurationSec}
                   onMaxRenderDurationChange={setMaxRenderDurationSec}
+                  previewRange={previewRange}
+                  onPreviewRangeChange={setPreviewRange}
                 />
               </div>
 
@@ -957,6 +1334,9 @@ export default function App() {
                   separatedSizes={separation?.stem_sizes_bytes}
                   separationBusy={separationBusy}
                   separationError={separationError}
+                  splitFeedbackRating={splitFeedbackRating}
+                  savingSplitFeedback={savingSplitFeedback}
+                  onRateSplit={(rating) => void handleRateSplit(rating)}
                   stems={mixSourceMode === "separated" ? separatedEdits : stems}
                   onStemChange={handleStemChange}
                   onBatchDrop={handleBatchDrop}
@@ -989,6 +1369,7 @@ export default function App() {
                   enableEq={enableEq}
                   draftEq={draftEq}
                   onDraftEqChange={handleDraftEqChange}
+                  enablePan={enablePan}
                   panModelLabel={panModels.find((model) => model.id === mixResult?.pan_model_id)?.label ?? "DSP"}
                   draftPanning={draftPanning}
                   originalPanning={originalPanning}
@@ -1010,10 +1391,16 @@ export default function App() {
 
           {activeTab === "explore" && (
             <ExplorePage
-              demoTracks={demoTracks}
-              promptRecipes={promptRecipes}
-              onOpenTrackInStudio={handleOpenTrackFromExplore}
-              onApplyPromptInStudio={handleApplyPromptFromExplore}
+              currentUser={currentUser}
+              selectedUsername={viewingCreatorUsername}
+              onOpenCreator={handleOpenCreatorProfile}
+              onCloseCreator={handleCloseCreatorProfile}
+              onTryPostInStudio={handleTryPostInStudio}
+              onRequireAuth={() => handleTabChange("profile")}
+              onSocialChange={() => {
+                void refreshCurrentUser();
+                void refreshServerNotifications();
+              }}
             />
           )}
 
@@ -1023,6 +1410,7 @@ export default function App() {
               onGoToProfile={() => handleTabChange("profile")}
               onLoadHistoryToStudio={handleLoadHistoryToStudio}
               onFavoriteChange={handleLibraryFavorite}
+              onFeedbackChange={handleLibraryFeedback}
             />
           )}
 
@@ -1030,7 +1418,24 @@ export default function App() {
             <ProfilePage
               currentUser={currentUser}
               onAuthSuccess={handleAuthSuccess}
+              onProfileUpdated={(updated) => setCurrentUser(updated)}
               onLogout={handleLogout}
+              notifications={notifications}
+              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+              onOpenNotification={(notif) => {
+                handleMarkSingleNotificationRead(notif);
+                if (notif.actorUsername) {
+                  handleOpenCreatorProfile(notif.actorUsername);
+                }
+              }}
+              onDismissNotification={handleDismissNotification}
+              onOpenCreatorProfile={handleOpenCreatorProfile}
+              onTryPostInStudio={handleTryPostInStudio}
+              onSocialChange={() => {
+                void refreshCurrentUser();
+                void refreshServerNotifications();
+              }}
+              onAdminUsersLoaded={handleAdminUsersLoaded}
             />
           )}
               </div>
@@ -1041,7 +1446,23 @@ export default function App() {
         <StudioDock
           activeTab={activeTab}
           onTabChange={handleTabChange}
-          currentUser={currentUser}
+          unreadNotificationCount={unreadNotificationCount}
+        />
+
+        {activeTab === "home" && <CreditsButtonAndOverlay />}
+
+        <ShareMixModal
+          open={shareModalOpen}
+          mix={mixResult}
+          defaultTitle={trackTitle}
+          onClose={() => setShareModalOpen(false)}
+          onPublished={() => {
+            void refreshCurrentUser();
+          }}
+          onGoToExplore={() => {
+            handleCloseCreatorProfile();
+            handleTabChange("explore");
+          }}
         />
       </div>
     </div>

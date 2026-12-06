@@ -28,6 +28,8 @@ interface SoundSettingsCardProps {
   onManualIntervalsChange: (intervals: ManualInterval[]) => void;
   maxRenderDurationSec: number | null;
   onMaxRenderDurationChange: (sec: number | null) => void;
+  previewRange: { startSec: number; endSec: number } | null;
+  onPreviewRangeChange: (range: { startSec: number; endSec: number } | null) => void;
 }
 
 interface ToggleSwitchProps {
@@ -64,6 +66,170 @@ function formatSec(sec: number): string {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${r.toString().padStart(2, "0")}`;
+}
+
+interface IntervalRangeSliderProps {
+  startSec: number;
+  endSec: number;
+  safeMax: number;
+  minSpan: number;
+  onChange: (nextStart: number, nextEnd: number) => void;
+  otherSegments?: ManualInterval[];
+  onSelectOtherSegment?: (id: string) => void;
+  startAriaLabel: string;
+  endAriaLabel: string;
+  intervalAriaLabel: string;
+}
+
+function IntervalRangeSlider({
+  startSec,
+  endSec,
+  safeMax,
+  minSpan,
+  onChange,
+  otherSegments,
+  onSelectOtherSegment,
+  startAriaLabel,
+  endAriaLabel,
+  intervalAriaLabel,
+}: IntervalRangeSliderProps) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    origStart: number;
+    origEnd: number;
+    trackWidth: number;
+  } | null>(null);
+
+  const span = Math.max(minSpan, endSec - startSec);
+  const startPct = (startSec / safeMax) * 100;
+  const endPct = (endSec / safeMax) * 100;
+
+  return (
+    <>
+      <div ref={trackRef} className="relative h-7 select-none">
+        {/* Base rail */}
+        <div className="pointer-events-none absolute top-1/2 right-0 left-0 h-1.5 -translate-y-1/2 rounded-full bg-[#0f172a]/14 dark:bg-white/18" />
+
+        {/* Optional background bars for other disjoint segments */}
+        {otherSegments?.map((seg) => {
+          const sPct = (seg.startSec / safeMax) * 100;
+          const ePct = (seg.endSec / safeMax) * 100;
+          return (
+            <button
+              key={seg.id}
+              type="button"
+              onClick={() => onSelectOtherSegment?.(seg.id)}
+              aria-label={`Pilih segmen ${formatSec(seg.startSec)}–${formatSec(seg.endSec)}`}
+              className="absolute top-1/2 z-[2] h-2 -translate-y-1/2 cursor-pointer rounded-full bg-[#1348d8]/35 transition-colors hover:bg-[#1348d8]/65 dark:bg-[#93c5fd]/45 dark:hover:bg-[#93c5fd]/75"
+              style={{
+                left: `${sPct}%`,
+                width: `${Math.max(2, ePct - sPct)}%`,
+              }}
+            />
+          );
+        })}
+
+        {/* Draggable whole-interval cobalt bar */}
+        <div
+          role="slider"
+          tabIndex={0}
+          aria-label={intervalAriaLabel}
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, safeMax - span)}
+          aria-valuenow={startSec}
+          aria-valuetext={`${formatSec(startSec)} – ${formatSec(endSec)}`}
+          data-tip="Seret untuk geser seluruh interval"
+          onPointerDown={(e) => {
+            if (!trackRef.current || span >= safeMax) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragRef.current = {
+              startX: e.clientX,
+              origStart: startSec,
+              origEnd: endSec,
+              trackWidth: Math.max(1, trackRef.current.getBoundingClientRect().width),
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d) return;
+            const deltaSec = Math.round(((e.clientX - d.startX) / d.trackWidth) * safeMax);
+            const segSpan = d.origEnd - d.origStart;
+            const nextStart = Math.max(0, Math.min(safeMax - segSpan, d.origStart + deltaSec));
+            onChange(nextStart, nextStart + segSpan);
+          }}
+          onPointerUp={(e) => {
+            if (dragRef.current) {
+              dragRef.current = null;
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            }
+          }}
+          onPointerCancel={() => {
+            dragRef.current = null;
+          }}
+          onKeyDown={(e) => {
+            const step = e.shiftKey ? 5 : 1;
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              const nextStart = Math.max(0, startSec - step);
+              onChange(nextStart, nextStart + span);
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              const nextStart = Math.min(safeMax - span, startSec + step);
+              onChange(nextStart, nextStart + span);
+            }
+          }}
+          className="group absolute top-1/2 z-[3] flex h-6 -translate-y-1/2 cursor-grab touch-none items-center active:cursor-grabbing focus:outline-none"
+          style={{
+            left: `${startPct}%`,
+            width: `${Math.max(2, endPct - startPct)}%`,
+          }}
+        >
+          <div className="h-2 w-full rounded-full bg-[#1348d8] transition-all group-hover:h-2.5 group-active:h-2.5 dark:bg-[#60a5fa] dark:shadow-[0_0_10px_rgba(96,165,250,0.65)]" />
+        </div>
+
+        {/* Start thumb */}
+        <input
+          type="range"
+          aria-label={startAriaLabel}
+          min={0}
+          max={safeMax}
+          step={1}
+          value={startSec}
+          onChange={(e) => {
+            const nextStart = Math.min(Number(e.target.value), endSec - minSpan);
+            onChange(Math.max(0, nextStart), endSec);
+          }}
+          className="dual-range-input pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent"
+          style={{ zIndex: startSec > safeMax - 20 ? 5 : 4 }}
+        />
+
+        {/* End thumb */}
+        <input
+          type="range"
+          aria-label={endAriaLabel}
+          min={0}
+          max={safeMax}
+          step={1}
+          value={endSec}
+          onChange={(e) => {
+            const nextEnd = Math.max(Number(e.target.value), startSec + minSpan);
+            onChange(startSec, Math.min(safeMax, nextEnd));
+          }}
+          className="dual-range-input pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent"
+          style={{ zIndex: startSec > safeMax - 20 ? 4 : 5 }}
+        />
+      </div>
+
+      <div className="flex items-center justify-between font-mono-num text-[10px] text-[#59647d] dark:text-blue-200/55">
+        <span>0:00</span>
+        <span>{formatSec(safeMax)}</span>
+      </div>
+    </>
+  );
 }
 
 function settingPillClass(selected: boolean): string {
@@ -149,14 +315,20 @@ export function SoundSettingsCard({
   onManualIntervalsChange,
   maxRenderDurationSec,
   onMaxRenderDurationChange,
+  previewRange,
+  onPreviewRangeChange,
 }: SoundSettingsCardProps) {
   const [selectedSegId, setSelectedSegId] = useState<string>(
     manualIntervals[0]?.id ?? "seg-1"
   );
   const [eqMenuOpen, setEqMenuOpen] = useState(false);
+  const [panMenuOpen, setPanMenuOpen] = useState(false);
   const [manualEditorOpen, setManualEditorOpen] = useState(false);
+  const [previewEditorOpen, setPreviewEditorOpen] = useState(false);
   const eqMenuRef = useRef<HTMLDivElement | null>(null);
+  const panMenuRef = useRef<HTMLDivElement | null>(null);
   const manualEditorRef = useRef<HTMLDivElement | null>(null);
+  const previewEditorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!enableEq && eqMenuOpen) {
@@ -165,17 +337,32 @@ export function SoundSettingsCard({
   }, [enableEq, eqMenuOpen]);
 
   useEffect(() => {
+    if (!enablePan && panMenuOpen) {
+      setPanMenuOpen(false);
+    }
+  }, [enablePan, panMenuOpen]);
+
+  useEffect(() => {
     if (analysisMode !== "manual" && manualEditorOpen) {
       setManualEditorOpen(false);
     }
   }, [analysisMode, manualEditorOpen]);
 
   useEffect(() => {
-    if (!eqMenuOpen && !manualEditorOpen) return;
+    if ((maxRenderDurationSec === null || previewRange === null) && previewEditorOpen) {
+      setPreviewEditorOpen(false);
+    }
+  }, [maxRenderDurationSec, previewRange, previewEditorOpen]);
+
+  useEffect(() => {
+    if (!eqMenuOpen && !panMenuOpen && !manualEditorOpen && !previewEditorOpen) return;
     function onDocClick(e: MouseEvent) {
       const target = e.target as Node;
       if (eqMenuOpen && eqMenuRef.current && !eqMenuRef.current.contains(target)) {
         setEqMenuOpen(false);
+      }
+      if (panMenuOpen && panMenuRef.current && !panMenuRef.current.contains(target)) {
+        setPanMenuOpen(false);
       }
       if (
         manualEditorOpen &&
@@ -184,11 +371,20 @@ export function SoundSettingsCard({
       ) {
         setManualEditorOpen(false);
       }
+      if (
+        previewEditorOpen &&
+        previewEditorRef.current &&
+        !previewEditorRef.current.contains(target)
+      ) {
+        setPreviewEditorOpen(false);
+      }
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setEqMenuOpen(false);
+        setPanMenuOpen(false);
         setManualEditorOpen(false);
+        setPreviewEditorOpen(false);
       }
     }
     document.addEventListener("mousedown", onDocClick);
@@ -197,15 +393,21 @@ export function SoundSettingsCard({
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [eqMenuOpen, manualEditorOpen]);
+  }, [eqMenuOpen, panMenuOpen, manualEditorOpen, previewEditorOpen]);
 
   const activeEqModel =
     eqModels.find((m) => m.id === selectedEqModelId) ?? eqModels[0] ?? null;
   const activeEqShortName = activeEqModel
     ? activeEqModel.label.replace(" + IndoBERT", "")
     : "Spectral-CNN";
-  const panOptions = panModels.length ? panModels : [{ id: "dsp", label: "DSP" }];
-  const panModelLabel = panOptions.find((model) => model.id === panModelId)?.label ?? "DSP";
+  const panOptions: Array<Pick<ModelInfo, "id" | "label" | "is_default" | "kind">> =
+    panModels.length > 0
+      ? panModels
+      : [{ id: "dsp", label: "DSP", is_default: true, kind: "pan_rule" }];
+  const activePanModel =
+    panOptions.find((model) => model.id === panModelId) ?? panOptions[0];
+  const panModelLabel = activePanModel.label;
+  const activePanShortName = panModelLabel.replace(" + IndoBERT", "");
 
   const isFullDuration = maxRenderDurationSec === null;
   const safeMax = Math.max(8, Math.round(trackDurationSec));
@@ -234,8 +436,16 @@ export function SoundSettingsCard({
   const activeWinCount = estimateWindowCount(activeSpan);
   const fullWinCount = estimateWindowCount(safeMax);
 
-  const startPct = (activeSeg.startSec / safeMax) * 100;
-  const endPct = (activeSeg.endSec / safeMax) * 100;
+  const normalizedPreview = previewRange
+    ? (() => {
+        const s = Math.max(0, Math.min(Math.round(previewRange.startSec), safeMax - minSpan));
+        const e = Math.max(s + minSpan, Math.min(Math.round(previewRange.endSec), safeMax));
+        return { startSec: s, endSec: e };
+      })()
+    : null;
+  const previewSpan = normalizedPreview
+    ? Math.max(minSpan, normalizedPreview.endSec - normalizedPreview.startSec)
+    : maxRenderDurationSec ?? 30;
 
   function updateActiveSegment(nextStart: number, nextEnd: number) {
     const next = normalizedSegments.map((seg) =>
@@ -394,7 +604,10 @@ export function SoundSettingsCard({
                 <button
                   type="button"
                   disabled={!enableEq}
-                  onClick={() => setEqMenuOpen((prev) => !prev)}
+                  onClick={() => {
+                    setEqMenuOpen((prev) => !prev);
+                    setPanMenuOpen(false);
+                  }}
                   aria-expanded={eqMenuOpen}
                   aria-haspopup="listbox"
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#0f172a]/7 px-2.5 py-1 text-[11px] font-semibold text-[#111626] transition-colors hover:bg-[#0f172a]/12 disabled:cursor-not-allowed dark:bg-white/10 dark:text-white dark:hover:bg-white/18"
@@ -414,7 +627,7 @@ export function SoundSettingsCard({
                   <div
                     role="listbox"
                     aria-label="Pilih model 3-Band EQ"
-                    className="glass-popover animate-page-enter absolute right-0 bottom-full z-40 mb-2 w-60 rounded-2xl p-1.5"
+                    className="glass-popover animate-popover-enter absolute right-0 bottom-full z-40 mb-2 w-60 rounded-2xl p-1.5"
                   >
                     <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold tracking-[0.14em] text-[#59647d] uppercase dark:text-blue-200/65">
                       Model 3-Band EQ
@@ -464,6 +677,7 @@ export function SoundSettingsCard({
           </div>
         </div>
 
+        {/* Row 3: Stereo Panning & Width (Stage 3, aligned with 3-Band EQ) */}
         <div className="soft-row rounded-2xl px-4 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3.5">
@@ -471,40 +685,37 @@ export function SoundSettingsCard({
                 <MoveHorizontal className="h-[18px] w-[18px]" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-[13.5px] font-semibold text-[#111626] dark:text-white">Panning &amp; Width</p>
+                <p className="text-[13.5px] font-semibold text-[#111626] dark:text-white">
+                  Panning &amp; Width
+                </p>
                 <p className="meta-tracked mt-0.5 truncate">
-                  {enablePan ? `${PAN_MODE_LABELS[panMode]} · ${panModelLabel}` : "Bypass"}
+                  {enablePan
+                    ? `${PAN_MODE_LABELS[panMode]} · ${activePanShortName}`
+                    : "Bypass · Stereo Asli"}
                 </p>
               </div>
             </div>
-            <CobaltToggle checked={enablePan} onChange={onEnablePanChange} label="Aktifkan Panning & Width" />
+            <CobaltToggle
+              checked={enablePan}
+              onChange={onEnablePanChange}
+              label="Aktifkan Panning & Width"
+            />
           </div>
 
           <div
             aria-disabled={!enablePan}
-            className={`mt-3 space-y-2.5 border-t border-[#0f172a]/8 pt-2.5 dark:border-white/12 ${enablePan ? "" : "pointer-events-none opacity-40"}`}
+            className={`mt-3 space-y-2.5 border-t border-[#0f172a]/8 pt-2.5 transition-opacity duration-200 dark:border-white/12 ${
+              enablePan ? "opacity-100" : "pointer-events-none select-none opacity-40"
+            }`}
           >
-            <div role="group" aria-label="Metode panning" className="flex flex-wrap items-center justify-between gap-2">
-              <span className="meta-tracked">Metode</span>
-              <div className="flex flex-wrap gap-1">
-                {panOptions.map(({ id, label }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    disabled={!enablePan}
-                    aria-pressed={panModelId === id}
-                    className={settingPillClass(panModelId === id)}
-                    onClick={() => onPanModelChange(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div role="group" aria-label="Mode panning" className="flex flex-wrap items-center justify-between gap-2">
-              <span className="meta-tracked">Mode</span>
-              <div className="flex flex-wrap gap-1">
-                {(["prompt_only", "auto_balance"] as const).map((mode) => (
+            <div
+              role="group"
+              aria-label="Mode panning"
+              className="flex items-center justify-between gap-2"
+            >
+              <span className="meta-tracked">Mode Pan</span>
+              <div className="flex gap-1">
+                {(["auto_balance", "prompt_only"] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
@@ -516,6 +727,80 @@ export function SoundSettingsCard({
                     {PAN_MODE_LABELS[mode]}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="meta-tracked">Model Pan</span>
+              <div ref={panMenuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={!enablePan}
+                  onClick={() => {
+                    setPanMenuOpen((prev) => !prev);
+                    setEqMenuOpen(false);
+                  }}
+                  aria-expanded={panMenuOpen}
+                  aria-haspopup="listbox"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#0f172a]/7 px-2.5 py-1 text-[11px] font-semibold text-[#111626] transition-colors hover:bg-[#0f172a]/12 disabled:cursor-not-allowed dark:bg-white/10 dark:text-white dark:hover:bg-white/18"
+                >
+                  <span className="max-w-[165px] truncate">{panModelLabel}</span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                      panMenuOpen ? "rotate-180" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {enablePan && panMenuOpen && panOptions.length > 0 && (
+                  <div
+                    role="listbox"
+                    aria-label="Pilih model Panning & Width"
+                    className="glass-popover animate-popover-enter absolute right-0 bottom-full z-40 mb-2 w-60 rounded-2xl p-1.5"
+                  >
+                    <p className="px-2.5 pt-1 pb-1.5 text-[10px] font-semibold tracking-[0.14em] text-[#59647d] uppercase dark:text-blue-200/65">
+                      Model Panning &amp; Width
+                    </p>
+                    <div className="space-y-0.5">
+                      {panOptions.map((m) => {
+                        const selected = m.id === activePanModel.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onClick={() => {
+                              onPanModelChange(m.id);
+                              setPanMenuOpen(false);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                              selected
+                                ? "bg-[#1348d8]/10 text-[#1348d8] dark:bg-[#3b82f6]/25 dark:text-white"
+                                : "text-[#111626] hover:bg-[#0f172a]/6 dark:text-blue-50 dark:hover:bg-white/10"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-[12px] font-semibold">{m.label}</p>
+                              {m.is_default && (
+                                <p className="text-[10px] font-medium text-[#59647d] dark:text-blue-200/70">
+                                  Default Panning Model
+                                </p>
+                              )}
+                            </div>
+                            {selected && (
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0 text-[#1348d8] dark:text-[#93c5fd]"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -560,46 +845,61 @@ export function SoundSettingsCard({
             )}
           </div>
 
-          <div
-            className="mt-3 grid grid-cols-3 gap-1.5 rounded-full bg-[#0f172a]/7 p-1 dark:border dark:border-white/12 dark:bg-white/8"
-            role="radiogroup"
-            aria-label="Mode jendela analisis"
-          >
-            {(
-              [
-                ["auto_active", "Auto"],
-                ["full_sliding", "Full"],
-                ["manual", "Manual"],
-              ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                role="radio"
-                aria-checked={analysisMode === mode}
-                onClick={() => {
-                  if (mode === "manual") {
-                    if (analysisMode === "manual") {
-                      setManualEditorOpen((prev) => !prev);
-                    } else {
-                      onAnalysisModeChange("manual");
-                      setManualEditorOpen(true);
-                    }
-                  } else {
-                    setManualEditorOpen(false);
-                    onAnalysisModeChange(mode);
-                  }
-                }}
-                className={`cursor-pointer select-none rounded-full py-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase transition-all ${
-                  analysisMode === mode
-                    ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_14px_rgba(59,130,246,0.45)]"
-                    : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
-                }`}
+          {(() => {
+            const modes = [
+              ["auto_active", "Auto"],
+              ["full_sliding", "Full"],
+              ["manual", "Manual"],
+            ] as const;
+            const activeModeIdx = Math.max(
+              0,
+              modes.findIndex(([m]) => m === analysisMode)
+            );
+            return (
+              <div
+                className="relative mt-3 grid grid-cols-3 rounded-full bg-[#0f172a]/7 p-1 dark:border dark:border-white/12 dark:bg-white/8"
+                role="radiogroup"
+                aria-label="Mode jendela analisis"
               >
-                {label}
-              </button>
-            ))}
-          </div>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-full bg-[#1348d8] shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-[#3b82f6] dark:shadow-[0_0_14px_rgba(59,130,246,0.45)]"
+                  style={{
+                    width: "calc((100% - 8px) / 3)",
+                    transform: `translateX(${activeModeIdx * 100}%)`,
+                  }}
+                />
+                {modes.map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={analysisMode === mode}
+                    onClick={() => {
+                      if (mode === "manual") {
+                        if (analysisMode === "manual") {
+                          setManualEditorOpen((prev) => !prev);
+                        } else {
+                          onAnalysisModeChange("manual");
+                          setManualEditorOpen(true);
+                        }
+                      } else {
+                        setManualEditorOpen(false);
+                        onAnalysisModeChange(mode);
+                      }
+                    }}
+                    className={`relative z-10 cursor-pointer select-none rounded-full py-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase transition-colors duration-250 ${
+                      analysisMode === mode
+                        ? "text-white"
+                        : "text-[#4b556b] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
 
           {analysisMode === "manual" && manualEditorOpen && (
             <div
@@ -637,83 +937,19 @@ export function SoundSettingsCard({
                 </span>
               </div>
 
-              {/* Unified multi-segment timeline + dual-thumb slider for active segment */}
-              <div className="relative h-7 select-none">
-                {/* Base rail */}
-                <div className="pointer-events-none absolute top-1/2 right-0 left-0 h-1.5 -translate-y-1/2 rounded-full bg-[#0f172a]/14 dark:bg-white/18" />
-
-                {/* Background bars for other disjoint segments */}
-                {normalizedSegments.map((seg) => {
-                  if (seg.id === activeSeg.id) return null;
-                  const sPct = (seg.startSec / safeMax) * 100;
-                  const ePct = (seg.endSec / safeMax) * 100;
-                  return (
-                    <button
-                      key={seg.id}
-                      type="button"
-                      onClick={() => setSelectedSegId(seg.id)}
-                      title={`Pilih segmen ${formatSec(seg.startSec)}–${formatSec(seg.endSec)}`}
-                      className="absolute top-1/2 z-[2] h-2 -translate-y-1/2 cursor-pointer rounded-full bg-[#1348d8]/35 transition-colors hover:bg-[#1348d8]/65 dark:bg-[#93c5fd]/45 dark:hover:bg-[#93c5fd]/75"
-                      style={{
-                        left: `${sPct}%`,
-                        width: `${Math.max(2, ePct - sPct)}%`,
-                      }}
-                    />
-                  );
-                })}
-
-                {/* Active cobalt interval highlight */}
-                <div
-                  className="pointer-events-none absolute top-1/2 z-[2] h-1.5 -translate-y-1/2 rounded-full bg-[#1348d8] dark:bg-[#60a5fa] dark:shadow-[0_0_10px_rgba(96,165,250,0.65)]"
-                  style={{
-                    left: `${startPct}%`,
-                    width: `${Math.max(2, endPct - startPct)}%`,
-                  }}
-                />
-
-                {/* Start thumb */}
-                <input
-                  type="range"
-                  aria-label="Detik mulai segmen analisis aktif"
-                  min={0}
-                  max={safeMax}
-                  step={1}
-                  value={activeSeg.startSec}
-                  onChange={(e) => {
-                    const nextStart = Math.min(
-                      Number(e.target.value),
-                      activeSeg.endSec - minSpan
-                    );
-                    updateActiveSegment(Math.max(0, nextStart), activeSeg.endSec);
-                  }}
-                  className="dual-range-input pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent"
-                  style={{ zIndex: activeSeg.startSec > safeMax - 20 ? 5 : 3 }}
-                />
-
-                {/* End thumb */}
-                <input
-                  type="range"
-                  aria-label="Detik akhir segmen analisis aktif"
-                  min={0}
-                  max={safeMax}
-                  step={1}
-                  value={activeSeg.endSec}
-                  onChange={(e) => {
-                    const nextEnd = Math.max(
-                      Number(e.target.value),
-                      activeSeg.startSec + minSpan
-                    );
-                    updateActiveSegment(activeSeg.startSec, Math.min(safeMax, nextEnd));
-                  }}
-                  className="dual-range-input pointer-events-none absolute inset-0 h-full w-full appearance-none bg-transparent"
-                  style={{ zIndex: 4 }}
-                />
-              </div>
-
-              <div className="flex items-center justify-between font-mono-num text-[10px] text-[#59647d] dark:text-blue-200/55">
-                <span>0:00</span>
-                <span>Durasi Lagu {formatSec(safeMax)}</span>
-              </div>
+              {/* Unified multi-segment timeline + dual-thumb & draggable whole-interval slider */}
+              <IntervalRangeSlider
+                startSec={activeSeg.startSec}
+                endSec={activeSeg.endSec}
+                safeMax={safeMax}
+                minSpan={minSpan}
+                onChange={updateActiveSegment}
+                otherSegments={normalizedSegments.filter((seg) => seg.id !== activeSeg.id)}
+                onSelectOtherSegment={setSelectedSegId}
+                startAriaLabel="Detik mulai segmen analisis aktif"
+                endAriaLabel="Detik akhir segmen analisis aktif"
+                intervalAriaLabel="Geser seluruh segmen analisis aktif"
+              />
 
               {/* Disjoint segment pills + Add Segment button */}
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -768,7 +1004,7 @@ export function SoundSettingsCard({
         </div>
 
         {/* Row 4: Full Track Render vs Preview */}
-        <div className="soft-row rounded-2xl px-4 py-3.5">
+        <div ref={previewEditorRef} className="soft-row relative rounded-2xl px-4 py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1348d8]/10 text-[#1348d8] dark:border dark:border-white/15 dark:bg-white/10 dark:text-[#93c5fd]">
@@ -781,44 +1017,144 @@ export function SoundSettingsCard({
                 <p className="meta-tracked mt-0.5 truncate">
                   {isFullDuration
                     ? "Render Seluruh Durasi Lagu"
-                    : `Preview Cepat · ${maxRenderDurationSec} Detik`}
+                    : normalizedPreview
+                      ? `Preview Manual · ${formatSec(normalizedPreview.startSec)}–${formatSec(normalizedPreview.endSec)} (${previewSpan}s)`
+                      : `Preview Cepat · ${maxRenderDurationSec} Detik`}
                 </p>
               </div>
             </div>
-            <CobaltToggle
-              checked={isFullDuration}
-              onChange={(on) => onMaxRenderDurationChange(on ? null : 30)}
-              label="Render durasi penuh lagu"
-            />
+            <div className="flex shrink-0 items-center gap-2">
+              {!isFullDuration && normalizedPreview && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewEditorOpen((prev) => !prev)}
+                  aria-expanded={previewEditorOpen}
+                  className={`shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition-colors ${
+                    previewEditorOpen
+                      ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6]"
+                      : "bg-[#1348d8]/10 text-[#1348d8] hover:bg-[#1348d8]/18 dark:bg-[#3b82f6]/20 dark:text-[#93c5fd] dark:hover:bg-[#3b82f6]/35"
+                  }`}
+                >
+                  {previewEditorOpen ? "Tutup" : "Atur Rentang"}
+                </button>
+              )}
+              <CobaltToggle
+                checked={isFullDuration}
+                onChange={(on) => {
+                  if (on) {
+                    setPreviewEditorOpen(false);
+                    onPreviewRangeChange(null);
+                    onMaxRenderDurationChange(null);
+                  } else {
+                    onMaxRenderDurationChange(30);
+                  }
+                }}
+                label="Render durasi penuh lagu"
+              />
+            </div>
           </div>
 
           <div
             aria-disabled={isFullDuration}
-            className={`mt-3 flex items-center justify-between border-t border-[#0f172a]/8 pt-2.5 transition-opacity duration-200 dark:border-white/12 ${
+            className={`mt-3 flex items-center justify-between gap-2 border-t border-[#0f172a]/8 pt-2.5 transition-opacity duration-200 dark:border-white/12 ${
               !isFullDuration
                 ? "opacity-100"
                 : "pointer-events-none select-none opacity-40"
             }`}
           >
             <span className="meta-tracked">Durasi Preview</span>
-            <div className="flex gap-1">
-              {[16, 30, 60].map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  disabled={isFullDuration}
-                  onClick={() => onMaxRenderDurationChange(sec)}
-                  className={`cursor-pointer rounded-full px-2.5 py-0.5 font-mono-num text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
-                    maxRenderDurationSec === sec
-                      ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
-                      : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
-                  }`}
-                >
-                  {sec}s
-                </button>
-              ))}
+            <div className="flex flex-wrap gap-1">
+              {[16, 30, 60].map((sec) => {
+                const active = !normalizedPreview && maxRenderDurationSec === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={isFullDuration}
+                    onClick={() => {
+                      setPreviewEditorOpen(false);
+                      onPreviewRangeChange(null);
+                      onMaxRenderDurationChange(sec);
+                    }}
+                    className={`cursor-pointer rounded-full px-2.5 py-0.5 font-mono-num text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                      active
+                        ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                        : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                disabled={isFullDuration}
+                aria-expanded={previewEditorOpen}
+                onClick={() => {
+                  if (!normalizedPreview) {
+                    const defaultEnd = Math.min(safeMax, Math.max(minSpan, maxRenderDurationSec ?? 30));
+                    onPreviewRangeChange({ startSec: 0, endSec: defaultEnd });
+                    onMaxRenderDurationChange(defaultEnd);
+                    setPreviewEditorOpen(true);
+                  } else {
+                    setPreviewEditorOpen((prev) => !prev);
+                  }
+                }}
+                className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
+                  normalizedPreview !== null
+                    ? "bg-[#1348d8] text-white shadow-xs dark:bg-[#3b82f6] dark:shadow-[0_0_12px_rgba(59,130,246,0.45)]"
+                    : "bg-[#0f172a]/7 text-[#434d63] hover:bg-[#0f172a]/12 hover:text-[#111626] dark:bg-white/10 dark:text-blue-100/80 dark:hover:bg-white/18 dark:hover:text-white"
+                }`}
+              >
+                Manual
+              </button>
             </div>
           </div>
+
+          {!isFullDuration && normalizedPreview && previewEditorOpen && (
+            <div
+              role="dialog"
+              aria-label="Editor rentang preview manual"
+              className="glass-popover animate-popover-enter absolute right-0 bottom-full left-0 z-40 mb-2 space-y-3 rounded-2xl p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#0f172a]/8 pb-2 dark:border-white/12">
+                <span className="text-[10.5px] font-semibold tracking-[0.14em] text-[#59647d] uppercase dark:text-blue-200/75">
+                  Rentang Preview Manual
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewEditorOpen(false)}
+                  aria-label="Tutup editor rentang preview"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#0f172a]/7 px-2.5 py-0.5 text-[10.5px] font-semibold text-[#111626] transition-colors hover:bg-[#0f172a]/12 dark:bg-white/12 dark:text-white dark:hover:bg-white/20"
+                >
+                  <span>Selesai</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-mono-num font-semibold text-[#1348d8] dark:text-[#93c5fd]">
+                  {formatSec(normalizedPreview.startSec)} – {formatSec(normalizedPreview.endSec)}
+                </span>
+                <span className="font-mono-num text-[#4b556b] dark:text-blue-100/70">
+                  {previewSpan}s
+                </span>
+              </div>
+
+              <IntervalRangeSlider
+                startSec={normalizedPreview.startSec}
+                endSec={normalizedPreview.endSec}
+                safeMax={safeMax}
+                minSpan={minSpan}
+                onChange={(nextStart, nextEnd) => {
+                  onPreviewRangeChange({ startSec: nextStart, endSec: nextEnd });
+                  onMaxRenderDurationChange(Math.max(minSpan, nextEnd - nextStart));
+                }}
+                startAriaLabel="Detik mulai preview manual"
+                endAriaLabel="Detik akhir preview manual"
+                intervalAriaLabel="Geser seluruh rentang preview manual"
+              />
+            </div>
+          )}
         </div>
       </div>
     </section>

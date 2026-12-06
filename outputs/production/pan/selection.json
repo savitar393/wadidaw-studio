@@ -1,1 +1,6 @@
-{"encoder": "stereo_cnn", "seed": 43}
+{
+  "encoder": "stereo_cnn",
+  "seed": 44,
+  "protocol": "stereo_pan_width_v2",
+  "default": "dsp"
+}

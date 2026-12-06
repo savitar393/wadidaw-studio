@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   AudioWaveform,
@@ -27,11 +28,13 @@ import {
 import {
   STEM_META,
   STEM_ORDER,
+  type FeedbackRating,
   type ModelInfo,
   type SeparationJob,
   type SourceMode,
   type StemKey,
 } from "../types/api";
+import { FeedbackButtons } from "./FeedbackButtons";
 
 interface PromptComposerProps {
   prompt: string;
@@ -51,6 +54,9 @@ interface PromptComposerProps {
   separatedSizes?: Partial<Record<StemKey, number>>;
   separationBusy: boolean;
   separationError: string | null;
+  splitFeedbackRating?: -1 | 1 | null;
+  savingSplitFeedback?: boolean;
+  onRateSplit?: (rating: FeedbackRating) => void;
   stems: Partial<Record<StemKey, File | null>>;
   onStemChange: (stem: StemKey, file: File | null) => void;
   onBatchDrop: (files: FileList | File[]) => void;
@@ -150,6 +156,9 @@ export function PromptComposer({
   separatedSizes,
   separationBusy,
   separationError,
+  splitFeedbackRating = null,
+  savingSplitFeedback = false,
+  onRateSplit,
   stems,
   onStemChange,
   onBatchDrop,
@@ -171,6 +180,9 @@ export function PromptComposer({
   const batchInputRef = useRef<HTMLInputElement | null>(null);
   const songInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef(0);
+  const mixPaneRef = useRef<HTMLDivElement | null>(null);
+  const splitPaneRef = useRef<HTMLDivElement | null>(null);
+  const [sourceViewportHeight, setSourceViewportHeight] = useState<number | null>(null);
 
   const selectedModel =
     models.find((m) => m.id === selectedModelId) ?? models[0];
@@ -186,6 +198,26 @@ export function PromptComposer({
       : separationStatus === "processing" ? "Memisahkan vokal, drum, bass, dan pengiring…"
       : separationReady ? "Vokal, drum, bass, dan pengiring siap di-mix."
       : separationBusy ? "Mengunggah lagu…" : null);
+
+  useLayoutEffect(() => {
+    const activeEl = isSplitMode ? splitPaneRef.current : mixPaneRef.current;
+    if (!activeEl) return;
+    const syncHeight = () => {
+      const next = Math.ceil(activeEl.getBoundingClientRect().height);
+      if (next > 0) setSourceViewportHeight(next);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(activeEl);
+    return () => ro.disconnect();
+  }, [isSplitMode, mixSourceMode, separationMessage, separationReady]);
+
+  useEffect(() => {
+    if (isSplitMode && modelMenuOpen) {
+      setModelMenuOpen(false);
+    }
+  }, [isSplitMode, modelMenuOpen]);
 
   useEffect(() => {
     if (!modelMenuOpen && !attachMenuOpen) return;
@@ -301,18 +333,40 @@ export function PromptComposer({
       />
 
       {/* Minimal card header */}
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="eyebrow-label">Instruksi Mixing</h2>
-        {!isSplitMode && sourceMode !== "demo" && (
-          <span className="meta-tracked" aria-live="polite">{loadedCount}/4 Stem</span>
-        )}
+        <div className="flex items-center gap-3">
+          {activeSeparationId && onRateSplit && !isSplitMode && (
+            <div className="flex items-center gap-1.5">
+              <span className="meta-tracked text-[9.5px]">Split</span>
+              <FeedbackButtons
+                rating={splitFeedbackRating}
+                disabled={savingSplitFeedback}
+                onRate={onRateSplit}
+                contextLabel="hasil split"
+                size="sm"
+              />
+            </div>
+          )}
+          {!isSplitMode && sourceMode !== "demo" && (
+            <span className="meta-tracked" aria-live="polite">{loadedCount}/4 Stem</span>
+          )}
+        </div>
       </div>
 
-      <div role="group" aria-label="Mode Studio" data-mode={isSplitMode ? "split" : "mix"} className="mb-3 inline-flex max-w-full rounded-full border border-slate-900/8 bg-slate-900/5 p-[3px] dark:border-white/12 dark:bg-white/6">
+      <div
+        role="group"
+        aria-label="Mode Studio"
+        data-mode={isSplitMode ? "split" : "mix"}
+        className="mb-3 inline-flex max-w-full rounded-full border border-slate-900/8 bg-slate-900/6 p-[3px] dark:border-white/12 dark:bg-white/6"
+      >
         <div className="relative grid grid-cols-2">
           <span
             aria-hidden="true"
-            className="studio-mode-indicator pointer-events-none absolute inset-y-0 left-0 w-1/2 rounded-full bg-slate-300/75 shadow-sm dark:bg-white/20"
+            className="pointer-events-none absolute top-0 bottom-0 left-0 w-1/2 rounded-full bg-[#d4deee] shadow-[0_1px_5px_rgba(15,23,42,0.12)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-white/22 dark:shadow-[0_2px_10px_rgba(2,6,23,0.4)]"
+            style={{
+              transform: isSplitMode ? "translateX(100%)" : "translateX(0%)",
+            }}
           />
           {SOURCE_MODES.map(({ label, split }) => (
             <button
@@ -323,9 +377,10 @@ export function PromptComposer({
                 if (split === isSplitMode) return;
                 onSourceModeChange(split ? "song" : mixSourceMode);
               }}
-              className={`relative cursor-pointer rounded-full px-3.5 py-1 text-[11px] font-semibold transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-blue-500 ${split === isSplitMode
-                ? "text-[#111626] dark:text-white"
-                : "text-[#59647d] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
+              className={`relative z-10 min-w-[60px] cursor-pointer rounded-full px-3.5 py-1 text-[11px] font-semibold transition-colors duration-250 focus-visible:outline-2 focus-visible:outline-blue-500 ${
+                split === isSplitMode
+                  ? "text-[#111626] dark:text-white"
+                  : "text-[#59647d] hover:text-[#111626] dark:text-blue-100/70 dark:hover:text-white"
               }`}
             >
               {label}
@@ -340,8 +395,23 @@ export function PromptComposer({
           isDraggingOver ? "border-[#1348d8] bg-white/80 dark:border-[#60a5fa] dark:bg-[#3b82f6]/18" : ""
         }`}
       >
-        <div className="relative mb-2 h-[112px] sm:h-[68px]">
-          <div className="studio-source-pane studio-source-mix" inert={isSplitMode}>
+        <div
+          className="mb-2 overflow-hidden rounded-2xl transition-[height] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={sourceViewportHeight ? { height: `${sourceViewportHeight}px` } : undefined}
+        >
+          <div
+            className="flex w-[200%] items-start transition-transform duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              transform: isSplitMode ? "translateX(-50%)" : "translateX(0%)",
+            }}
+          >
+            <div
+              ref={mixPaneRef}
+              inert={isSplitMode}
+              className={`w-1/2 shrink-0 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isSplitMode ? "scale-[0.97] opacity-0" : "scale-100 opacity-100"
+              }`}
+            >
             {mixSourceMode !== "demo" ? (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {STEM_ORDER.map((stemKey) => {
@@ -356,7 +426,6 @@ export function PromptComposer({
                     const bytes = file?.size ?? separatedSizes?.[stemKey];
                     const fileFormat = file ? audioFileFormat(file) : "WAV";
                     const sizeLabel = bytes === undefined ? null : formatCompactSize(bytes);
-                    const details = sizeLabel ? `${fileFormat} · ${sizeLabel}` : fileFormat;
                     return (
                       <div
                         key={stemKey}
@@ -374,7 +443,6 @@ export function PromptComposer({
                           setDraggingStem((p) => (p === stemKey ? null : p))
                         }
                         onDrop={(e) => handleSingleStemDrop(e, stemKey)}
-                        title={`${meta.label}: ${filename} (${details})`}
                         className={`group flex h-[52px] min-w-0 items-center justify-between gap-1 rounded-2xl border px-2 transition-all duration-200 sm:px-2.5 ${
                           isRowDrag
                             ? "border-[#1348d8] bg-[#e3ecff] dark:border-[#93c5fd] dark:bg-[#3b82f6]/25"
@@ -401,7 +469,6 @@ export function PromptComposer({
                               href={`/api/separations/${encodeURIComponent(downloadId)}/stems/${stemKey}`}
                               download={filename}
                               aria-label={`Unduh ${meta.label}`}
-                              title={`Unduh ${filename}`}
                               className="flex h-6 w-5 shrink-0 items-center justify-center rounded-full text-[#1348d8] transition-colors hover:bg-[#1348d8]/12 sm:w-6 dark:text-[#93c5fd] dark:hover:bg-white/15"
                             >
                               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -411,7 +478,6 @@ export function PromptComposer({
                             type="button"
                             onClick={() => onStemChange(stemKey, null)}
                             aria-label={`Hapus ${meta.label}`}
-                            title={`Hapus ${meta.label}`}
                             className="flex h-6 w-5 cursor-pointer items-center justify-center rounded-full text-[#59647d] transition-colors hover:bg-[#0f172a]/8 hover:text-[#111626] sm:w-6 dark:text-blue-100/65 dark:hover:bg-white/15 dark:hover:text-white"
                           >
                             <X className="h-3 w-3" aria-hidden="true" />
@@ -509,81 +575,127 @@ export function PromptComposer({
                 </span>
               </div>
             )}
-          </div>
-          <div className="studio-source-pane studio-source-split" inert={!isSplitMode}>
-            <div className="flex min-h-[52px] flex-1 flex-col justify-center rounded-2xl border border-[#0f172a]/10 bg-white/60 px-2.5 py-2 sm:flex-none dark:border-white/15 dark:bg-white/8">
-              <div className="flex items-center gap-2.5">
-                <label className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg focus-within:ring-2 focus-within:ring-blue-500 ${songPickerDisabled ? "opacity-70" : "cursor-pointer"}`}>
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white dark:bg-[#2563eb]">
-                    <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </span>
-                  <span className="min-w-0">
-                    <span title={songFile?.name} className="block truncate text-[12.5px] font-semibold text-[#111626] dark:text-white">
-                      {songFile?.name ?? "Pilih satu lagu"}
+            </div>
+            <div
+              ref={splitPaneRef}
+              inert={!isSplitMode}
+              className={`w-1/2 shrink-0 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isSplitMode ? "scale-100 opacity-100" : "scale-[0.97] opacity-0"
+              }`}
+            >
+              <div className="flex min-h-[52px] flex-col justify-center rounded-2xl border border-[#0f172a]/10 bg-white/60 px-2.5 py-2 dark:border-white/15 dark:bg-white/8">
+                <div className="flex items-center gap-2.5">
+                  <label className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-500 ${songPickerDisabled ? "opacity-70" : "cursor-pointer"}`}>
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white dark:bg-[#2563eb]">
+                      <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
-                    <span className="block text-[10px] text-[#59647d] dark:text-blue-100/65">
-                      {songFile
-                        ? `${audioFileFormat(songFile)} · ${formatCompactSize(songFile.size)}`
-                        : "WAV atau FLAC"}
+                    <span className="min-w-0">
+                      <span className="block truncate text-[12.5px] font-semibold text-[#111626] dark:text-white">
+                        {songFile?.name ?? "Pilih satu lagu"}
+                      </span>
+                      <span className="block text-[10px] text-[#59647d] dark:text-blue-100/65">
+                        {songFile
+                          ? `${audioFileFormat(songFile)} · ${formatCompactSize(songFile.size)}`
+                          : "WAV atau FLAC"}
+                      </span>
                     </span>
-                  </span>
-                  <input
-                    ref={songInputRef}
-                    type="file"
-                    accept=".wav,.flac,audio/wav,audio/flac"
-                    aria-label="Pilih file lagu"
-                    disabled={songPickerDisabled}
-                    className="sr-only"
-                    onChange={(e) => {
-                      const file = e.currentTarget.files?.[0];
-                      if (file) onSongChange(file);
-                      e.currentTarget.value = "";
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={!songFile || songPickerDisabled || separationReady}
-                  onClick={onSeparateSong}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#1348d8] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0f3ab3] disabled:cursor-default disabled:opacity-55 dark:bg-[#2563eb]"
-                >
-                  {separationBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                  {separationReady ? "Stem Siap" : "Pisahkan Stem"}
-                </button>
+                    <input
+                      ref={songInputRef}
+                      type="file"
+                      accept=".wav,.flac,audio/wav,audio/flac"
+                      aria-label="Pilih file lagu"
+                      disabled={songPickerDisabled}
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.currentTarget.files?.[0];
+                        if (file) onSongChange(file);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!songFile || songPickerDisabled || separationReady}
+                    onClick={onSeparateSong}
+                    aria-label={
+                      separationBusy
+                        ? "Memisahkan stem"
+                        : separationReady
+                          ? "Stem siap di-mix"
+                          : "Pisahkan lagu menjadi 4 stem"
+                    }
+                    className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#1348d8]/25 ${
+                      separationReady
+                        ? "cursor-default bg-[#1348d8]/15 text-[#1348d8] dark:bg-[#3b82f6]/25 dark:text-[#93c5fd]"
+                        : "bg-[#1348d8] text-white shadow-[0_6px_16px_rgba(19,72,216,0.3)] hover:scale-105 hover:bg-[#0f3ab3] active:scale-95 disabled:scale-100 disabled:cursor-not-allowed disabled:bg-[#0f172a]/18 disabled:text-[#59647d] disabled:shadow-none dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb] dark:shadow-[0_6px_18px_rgba(59,130,246,0.45)] dark:disabled:bg-white/18 dark:disabled:bg-none dark:disabled:text-white/50"
+                    }`}
+                  >
+                    {separationBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin-calm" aria-hidden="true" />
+                    ) : separationReady ? (
+                      <Check className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                    ) : (
+                      <ArrowRight className="h-4 w-4 stroke-[2.5]" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                {separationMessage && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <p
+                      role="status"
+                      className={`line-clamp-2 text-[11px] leading-3.5 sm:truncate ${
+                        separationError && !separationBusy
+                          ? "text-red-700 dark:text-red-300"
+                          : "text-[#59647d] dark:text-blue-100/75"
+                      }`}
+                    >
+                      {separationMessage}
+                    </p>
+                    {separationReady && onRateSplit && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span className="meta-tracked text-[9px]">Nilai</span>
+                        <FeedbackButtons
+                          rating={splitFeedbackRating}
+                          disabled={savingSplitFeedback}
+                          onRate={onRateSplit}
+                          contextLabel="hasil split"
+                          size="sm"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              {separationMessage && (
-                <p role="status" className={`mt-1 line-clamp-2 text-[11px] leading-3.5 sm:truncate ${
-                  separationError && !separationBusy ? "text-red-700 dark:text-red-300" : "text-[#59647d] dark:text-blue-100/75"
-                }`}>
-                  {separationMessage}
-                </p>
-              )}
             </div>
           </div>
         </div>
 
-        {/* Prompt textarea */}
+        {/* Prompt textarea (greyed out in Split mode since stem separation does not use text prompts) */}
         <label htmlFor="mixing-prompt" className="sr-only">
           Instruksi mixing
         </label>
         <textarea
           id="mixing-prompt"
           rows={3}
+          disabled={isSplitMode}
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
           onKeyDown={(e) => {
-            if (
-              (e.ctrlKey || e.metaKey) &&
-              e.key === "Enter" &&
-              canSubmit &&
-              !isSubmitting
-            ) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              onSubmit();
+              if (canSubmit && !isSubmitting) {
+                onSubmit();
+              }
             }
           }}
-          placeholder="Deskripsikan keseimbangan mix yang diinginkan..."
-          className="block h-[60px] w-full resize-none bg-transparent text-[14px] leading-relaxed font-medium text-[#111626] placeholder:text-[#6b758c] focus:outline-none dark:text-white dark:placeholder:text-blue-200/45"
+          placeholder={
+            isSplitMode
+              ? "Pemisahan stem tidak memerlukan prompt..."
+              : "Deskripsikan keseimbangan mix yang diinginkan..."
+          }
+          className={`block h-[60px] w-full resize-none bg-transparent text-[14px] leading-relaxed font-medium text-[#111626] transition-opacity duration-300 placeholder:text-[#6b758c] focus:outline-none dark:text-white dark:placeholder:text-blue-200/45 ${
+            isSplitMode ? "cursor-not-allowed select-none opacity-35" : "opacity-100"
+          }`}
         />
 
         {/* Minimal ChatGPT-style footer: [+] ... [Model v] [↑] */}
@@ -666,11 +778,15 @@ export function PromptComposer({
           </div>
 
           {/* Right: inline Model selector + circular icon-only ↑ submit button */}
-          <div className="flex items-center gap-1.5">
+          <div
+            className={`flex items-center gap-1.5 transition-opacity duration-300 ${
+              isSplitMode ? "opacity-45" : "opacity-100"
+            }`}
+          >
             <div ref={modelPopoverRef} className="relative">
               <button
                 type="button"
-                disabled={models.length === 0}
+                disabled={models.length === 0 || isSplitMode}
                 onClick={() => {
                   setModelMenuOpen((prev) => !prev);
                   setAttachMenuOpen(false);
@@ -753,8 +869,9 @@ export function PromptComposer({
               disabled={!canSubmit || isSubmitting}
               onClick={onSubmit}
               aria-label={isSubmitting ? "Memproses" : "Mulai mix"}
-              title="Mulai mix (Ctrl+Enter)"
-              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1348d8] text-white shadow-[0_6px_16px_rgba(19,72,216,0.3)] transition-all duration-150 hover:scale-105 hover:bg-[#0f3ab3] active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#1348d8]/25 disabled:scale-100 disabled:cursor-not-allowed disabled:bg-[#0f172a]/18 disabled:text-[#59647d] disabled:shadow-none dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb] dark:shadow-[0_6px_18px_rgba(59,130,246,0.45)] dark:disabled:bg-white/18 dark:disabled:bg-none dark:disabled:text-white/50"
+              data-tip="Enter kirim · Shift+Enter baris baru"
+              data-tip-align="right"
+              className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1348d8] text-white shadow-[0_6px_16px_rgba(19,72,216,0.3)] transition-all duration-150 hover:scale-105 hover:bg-[#0f3ab3] active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#1348d8]/25 disabled:scale-100 disabled:cursor-not-allowed disabled:bg-[#0f172a]/18 disabled:text-[#59647d] disabled:shadow-none dark:bg-gradient-to-br dark:from-[#60a5fa] dark:to-[#2563eb] dark:shadow-[0_6px_18px_rgba(59,130,246,0.45)] dark:disabled:bg-white/18 dark:disabled:bg-none dark:disabled:text-white/50"
             >
               {isSubmitting ? (
                 <Loader2
