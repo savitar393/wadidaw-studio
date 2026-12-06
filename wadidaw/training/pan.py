@@ -42,7 +42,7 @@ class PanDataset(Dataset):
         row = self.records[idx]
         rng = np.random.default_rng([self.seed, self.epoch, idx])
         prompt = row
-        if self.dynamic and rng.random() < .35:
+        if self.dynamic and rng.random() < .60:
             prompt = generate_spatial_prompt("train", rng, row["category"], self.guard)
         text = prompt["prompt"]
         if self.dynamic and row["category"] == "neutral" and rng.random() < .08:
@@ -190,3 +190,75 @@ def contrast_checks(model, loader, device, sample_count=64):
             "drum_auto_reversal_success": drum_ok / drum_count if drum_count else None,
             "other_controls_drift": drift_sum / drift_count if drift_count else None,
             "examples": seen, "drum_pairs": drum_count, "guitar_pairs": guitar_count}
+
+
+@torch.no_grad()
+def calibrate_gate_threshold(model, loader, device, candidates=(0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75)):
+    """Select the per-control gate threshold strictly on validation (zero test peeking).
+
+    Prefers thresholds achieving validation neutral_failure_rate <= 0.01 (1%), then
+    minimizes average validation macro_mae across prompt_only and auto_balance.
+    """
+    if getattr(model.text, "control_gate", None) is None:
+        return {"threshold": model.gate_threshold, "validation_macro_mae": None, "neutral_failure_rate": None}
+
+    model.eval()
+    cached_batches = []
+    for batch in loader:
+        x, intent, mask = prepare_batch(batch, device)
+        state = compute_spatial_state_torch(x)
+        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda" and torch.cuda.is_bf16_supported()):
+            raw_intent, gate_logits = model.text.forward_with_gate(batch["prompt"], device)[1:]
+            pred_state = model.reference.expand_as(raw_intent) if model.encoder is None else model.predict_stereo_state(x)
+        nonempty = torch.tensor([bool(p.strip()) for p in batch["prompt"]], device=device).view(-1, 1, 1)
+        cached_batches.append((
+            raw_intent.float(),
+            gate_logits.sigmoid().float(),
+            nonempty,
+            pred_state.float(),
+            state.float(),
+            intent.float(),
+            mask,
+            batch["category"],
+        ))
+
+    best_choice = None
+    for thr in candidates:
+        mode_scores = []
+        max_nfr = 0.0
+        for mode, gamma in MODES.items():
+            entries = defaultdict(list)
+            for raw_i, probs, nonempty, pred_state, state, intent, mask, cats in cached_batches:
+                pred_intent = torch.where((probs >= float(thr)) & nonempty, raw_i, torch.zeros_like(raw_i))
+                empty_intent = torch.zeros_like(raw_i)
+                target = compute_pan_target_torch(intent, state, model.reference, mask, gamma)
+                pred = compute_pan_target_torch(pred_intent, pred_state, model.reference, mask, gamma)
+                blank = compute_pan_target_torch(empty_intent, pred_state, model.reference, mask, gamma)
+                errors = (pred - target).abs()
+                counts = mask.sum(1).clamp_min(1)
+                mae = (errors * mask[..., None]).sum(1) / counts[:, None]
+                diff = (pred - blank).abs() * mask[..., None]
+                neutral = torch.tensor([c == "neutral" for c in cats], device=device)
+                failure = (diff.amax((1, 2)) > NEUTRAL_TOLERANCE).float().masked_fill(~neutral, torch.nan)
+                nan_col = torch.full((len(cats),), float("nan"), device=device)
+                values = torch.stack((*mae.unbind(-1), nan_col, nan_col, failure, nan_col, nan_col, nan_col), -1)
+                entries["values"].extend(values.cpu().numpy())
+                entries["category"].extend(cats)
+            summary = _summarize(entries)
+            mode_scores.append(summary["macro_mae"])
+            nfr = summary["neutral_failure_rate"]
+            if nfr is not None:
+                max_nfr = max(max_nfr, float(nfr))
+        avg_mae = float(sum(mode_scores) / len(mode_scores))
+        # Primary objective: achieve neutral_failure_rate <= 0.01, then minimize validation macro_mae
+        key = (0 if max_nfr <= 0.01 else 1, round(max_nfr, 4) if max_nfr > 0.01 else 0.0, avg_mae)
+        if best_choice is None or key < best_choice[0]:
+            best_choice = (key, float(thr), avg_mae, max_nfr)
+
+    _, chosen_thr, chosen_mae, chosen_nfr = best_choice
+    model.set_gate_threshold(chosen_thr)
+    return {
+        "threshold": chosen_thr,
+        "validation_macro_mae": chosen_mae,
+        "neutral_failure_rate": chosen_nfr,
+    }

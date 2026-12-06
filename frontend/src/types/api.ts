@@ -190,6 +190,7 @@ export interface MixResponse extends PanControls {
 export interface RerenderResponse extends PanControls {
   mix_id: string;
   gains_db: Record<StemKey, number>;
+  enable_pan: boolean;
   enable_eq: boolean;
   eq_db: EqMap | null;
   enable_limiter: boolean;
@@ -234,6 +235,8 @@ export interface MixHistoryItem {
   eq_model_used?: string | null;
   pan_model_id?: string | null;
   pan_mode?: PanMode;
+  pans?: Record<StemKey, number> | null;
+  widths?: Record<StemKey, number> | null;
   eq_db?: EqMap | null;
   metrics: AudioSafetyMetrics;
   duration_sec: number;

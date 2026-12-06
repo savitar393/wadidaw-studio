@@ -109,6 +109,10 @@ class PromptTests(unittest.TestCase):
         self.assertLess(parse_prompt_to_spatial("geser gitar sedikit ke kiri")[3, 0], 0)
         self.assertGreater(parse_prompt_to_spatial("buat drum lebih lebar")[1, 1], 0)
         np.testing.assert_array_equal(parse_prompt_to_spatial("naikkan vokal dan potong frekuensi tengah drum"), 0)
+        np.testing.assert_array_equal(parse_prompt_to_spatial("jangan geser gitar ke kiri, angkat volume vokal"), 0)
+        # Honest rule baseline must not hardcode held-out validation/test scene strings
+        np.testing.assert_array_equal(parse_prompt_to_spatial("dua sayap berjauhan"), 0)
+        np.testing.assert_array_equal(parse_prompt_to_spatial("dua ujung berseberangan"), 0)
 
 
 def tiny_bert(path):
@@ -149,6 +153,18 @@ class PanModelTests(unittest.TestCase):
                 export_pan_hf_assets(model, root / "hf_assets")
                 copy, _ = load_pan_probe_checkpoint(ckpt)
                 torch.testing.assert_close(copy(*args)["controls"], pred["controls"])
+                # Verify closed gate emits exact zero text intent
+                with torch.no_grad():
+                    model.text.control_gate.weight.zero_()
+                    model.text.control_gate.bias.fill_(-10.0)
+                self.assertTrue((model.text(["gitar kiri"], torch.device("cpu")) == 0).all())
+                # Verify v1 ungated checkpoint backward compatibility
+                v1_model = PanProbeModel(enc, config={"use_gate": False}, hf_assets_dir=root, load_pretrained_weights=False)
+                v1_ckpt = root / (enc + "_v1.pt")
+                torch.save(v1_model.payload(), v1_ckpt)
+                loaded_v1, v1_payload = load_pan_probe_checkpoint(v1_ckpt)
+                self.assertEqual(v1_payload["task"], "stereo_pan_width_v1")
+                self.assertFalse(loaded_v1.text.use_gate)
 
 
 class TrainingTests(unittest.TestCase):
@@ -227,6 +243,8 @@ class PanningApiTests(unittest.IsolatedAsyncioTestCase):
                 model.text.pan_head.bias.fill_(.5)
                 model.text.width_delta_head.weight.zero_()
                 model.text.width_delta_head.bias.fill_(-.5)
+                model.text.control_gate.weight.zero_()
+                model.text.control_gate.bias.fill_(5.0)
             torch.save(model.payload(), folder/"best.pt")
             (root/"pan/selection.json").write_text('{"encoder":"stereo_cnn","seed":43}')
             app = create_app(registry=registry, database=AppDatabase(root/"db"), auth_secret=b"pan-test")
@@ -275,7 +293,23 @@ class PanningApiTests(unittest.IsolatedAsyncioTestCase):
                 library = (await client.get("/api/library")).json()
                 by_id = {item["id"]: item for item in library}
                 self.assertEqual(by_id[cnn["saved_history_id"]]["pan_model_id"], "stereo_cnn")
+                self.assertEqual(by_id[cnn["saved_history_id"]]["pans"], cnn["pans"])
+                self.assertEqual(by_id[cnn["saved_history_id"]]["widths"], cnn["widths"])
                 self.assertEqual(by_id[balanced["saved_history_id"]]["pan_mode"], "auto_balance")
+
+                # Manual panning rerender works even when initial mix had enable_pan=False
+                bypass_mix = await make_mix("vokal lebih maju", enable_pan="false")
+                self.assertFalse(bypass_mix["enable_pan"])
+                manual_pan_rr = await client.post(f"/api/mix/{bypass_mix['mix_id']}/rerender", json={
+                    "gains_db": bypass_mix["gains_db"],
+                    "enable_limiter": False,
+                    "pans": {"vocals": 0.0, "drums": -0.3, "bass": 0.0, "other": 0.4},
+                    "widths": {"vocals": 1.0, "drums": 1.1, "bass": 0.8, "other": 1.3},
+                })
+                self.assertEqual(manual_pan_rr.status_code, 200, manual_pan_rr.text)
+                self.assertTrue(manual_pan_rr.json()["enable_pan"])
+                self.assertAlmostEqual(manual_pan_rr.json()["pans"]["other"], 0.4, places=3)
+                self.assertAlmostEqual(manual_pan_rr.json()["widths"]["bass"], 0.8, places=3)
 
                 before = (await client.get(dsp["mixed_audio_url"])).content
                 rr = await client.post(f"/api/mix/{dsp['mix_id']}/rerender", json={

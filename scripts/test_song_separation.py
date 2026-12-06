@@ -122,3 +122,62 @@ class SongSeparationTests(unittest.TestCase):
                 self.assertEqual(separator.calls, 1)
                 self.assertEqual(client.post("/api/mix", data={**data, "separation_id": "expired"}).status_code, 410)
                 self.assertEqual(client.post("/api/mix", data={**data, "demo_song": "demo"}).status_code, 400)
+
+    def test_separation_validation_queue_limits_and_unavailable(self):
+        class UnavailableSeparator:
+            available = False
+
+        rate = 16_000
+        good_wav = io.BytesIO()
+        sf.write(good_wav, np.zeros((rate, 2), dtype=np.float32), rate, format="WAV")
+
+        bad_channels_wav = io.BytesIO()
+        sf.write(bad_channels_wav, np.zeros((rate, 3), dtype=np.float32), rate, format="WAV")
+
+        ogg_buf = io.BytesIO()
+        sf.write(ogg_buf, np.zeros((rate, 2), dtype=np.float32), rate, format="OGG")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            unavail_app = create_app(
+                registry=ModelRegistry(root / "m1", root / "e1", root / "l1"),
+                database=AppDatabase(root / "u.db"),
+                auth_secret=b"test-secret-unavail",
+                musdb_root=root / "musdb",
+                separation_store=SeparationStore(UnavailableSeparator()),
+            )
+            with TestClient(unavail_app) as client:
+                self.assertFalse(client.get("/api/health").json()["separation_available"])
+                resp = client.post("/api/separations", files={"song": ("mix.wav", good_wav.getvalue())})
+                self.assertEqual(resp.status_code, 503)
+
+            separator = StubSeparator()
+            app = create_app(
+                registry=ModelRegistry(root / "m2", root / "e2", root / "l2"),
+                database=AppDatabase(root / "q.db"),
+                auth_secret=b"test-secret-queue",
+                musdb_root=root / "musdb",
+                separation_store=SeparationStore(separator),
+            )
+            with TestClient(app) as client:
+                self.assertEqual(
+                    client.post("/api/separations", files={"song": ("bad.ogg", ogg_buf.getvalue())}).status_code,
+                    400,
+                )
+                self.assertEqual(
+                    client.post("/api/separations", files={"song": ("tri.wav", bad_channels_wav.getvalue())}).status_code,
+                    400,
+                )
+                self.assertEqual(client.get("/api/separations/nonexistent").status_code, 410)
+
+                try:
+                    j1 = client.post("/api/separations", files={"song": ("a.wav", good_wav.getvalue())})
+                    self.assertEqual(j1.status_code, 202)
+                    self.assertTrue(separator.started.wait(timeout=5))
+                    j2 = client.post("/api/separations", files={"song": ("b.wav", good_wav.getvalue())})
+                    self.assertEqual(j2.status_code, 202)
+                    # Third concurrent job exceeds MAX_PENDING_JOBS (2) -> 429 Too Many Requests
+                    j3 = client.post("/api/separations", files={"song": ("c.wav", good_wav.getvalue())})
+                    self.assertEqual(j3.status_code, 429)
+                finally:
+                    separator.proceed.set()

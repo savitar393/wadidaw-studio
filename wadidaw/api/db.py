@@ -233,10 +233,18 @@ class AppDatabase:
         eq_db: dict[str, dict[str, float]] | None = None,
         pan_model_id: str | None = None,
         pan_mode: str = "prompt_only",
+        pans: dict[str, float] | None = None,
+        widths: dict[str, float] | None = None,
         is_favorite: bool = False,
     ) -> dict[str, Any]:
         now = time.time()
-        pan_settings = {"pan_model_id": pan_model_id, "pan_mode": pan_mode} if pan_model_id else None
+        pan_settings: dict[str, Any] | None = None
+        if pan_model_id or pans is not None or widths is not None:
+            pan_settings = {"pan_model_id": pan_model_id, "pan_mode": pan_mode}
+            if pans is not None:
+                pan_settings["pans"] = pans
+            if widths is not None:
+                pan_settings["widths"] = widths
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 """
@@ -321,6 +329,8 @@ class AppDatabase:
             "eq_db": json.loads(eq_raw) if eq_raw else None,
             "pan_model_id": pan.get("pan_model_id"),
             "pan_mode": pan.get("pan_mode", "prompt_only"),
+            "pans": pan.get("pans"),
+            "widths": pan.get("widths"),
             "is_favorite": bool(row["is_favorite"]),
             "metrics": json.loads(row["metrics_json"]),
             "duration_sec": float(row["duration_sec"]),

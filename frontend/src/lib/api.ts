@@ -190,7 +190,7 @@ export async function rerenderMix(
   gainsDb: Record<StemKey, number>,
   enableLimiter: boolean,
   targetPeakDbfs: number,
-  options?: { eqDb?: EqMap | null; enableEq?: boolean; panning?: PanControls }
+  options?: { eqDb?: EqMap | null; enableEq?: boolean; panning?: PanControls; enablePan?: boolean }
 ): Promise<RerenderResponse> {
   const body: Record<string, unknown> = {
     gains_db: gainsDb,
@@ -203,6 +203,9 @@ export async function rerenderMix(
   }
   if (options?.enableEq !== undefined) {
     body.enable_eq = options.enableEq;
+  }
+  if (options?.enablePan !== undefined) {
+    body.enable_pan = options.enablePan;
   }
   const res = await fetch(`/api/mix/${encodeURIComponent(mixId)}/rerender`, {
     method: "POST",

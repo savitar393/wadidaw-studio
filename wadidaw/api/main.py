@@ -507,7 +507,7 @@ def create_app(
         with ExitStack() as resources:
             directory = resources.enter_context(borrow_separation(separation_id)) if separation_id else None
             try:
-                result = await run_in_threadpool(render, directory) if directory is not None else render(None)
+                result = await run_in_threadpool(render, directory)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except Exception as exc:
@@ -531,6 +531,8 @@ def create_app(
             eq_db=result.get("eq_db") if enable_eq else None,
             pan_model_id=chosen_pan_model.id if chosen_pan_model else None,
             pan_mode=pan_mode,
+            pans=result["pans"] if enable_pan else None,
+            widths=result["widths"] if enable_pan else None,
         )
         session = sessions.create_session(
             stems_stereo=result["stems_stereo"],
@@ -603,6 +605,7 @@ def create_app(
                 enable_eq=payload.enable_eq,
                 pans=payload.pans,
                 widths=payload.widths,
+                enable_pan=payload.enable_pan,
                 enable_limiter=payload.enable_limiter,
                 target_peak_dbfs=payload.target_peak_dbfs,
             )
@@ -616,6 +619,7 @@ def create_app(
             gains_db=updated["gains_db"],
             enable_eq=bool(updated.get("enable_eq", False)),
             eq_db=updated.get("eq_db"),
+            enable_pan=bool(updated.get("enable_pan", False)),
             pans=updated["pans"],
             widths=updated["widths"],
             enable_limiter=payload.enable_limiter,

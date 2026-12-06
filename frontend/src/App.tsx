@@ -478,6 +478,12 @@ export default function App() {
         )
       );
       const effectiveEqEnabled = enableEq || hasManualEqValues;
+      const hasManualPanValues = STEM_ORDER.some(
+        (stem) =>
+          Math.abs((draftPanning.pans[stem] ?? 0)) > 0.005 ||
+          Math.abs((draftPanning.widths[stem] ?? 1) - 1) > 0.005
+      );
+      const effectivePanEnabled = mixResult.enable_pan || hasManualPanValues;
       const updated = await rerenderMix(
         mixResult.mix_id,
         draftGains,
@@ -486,7 +492,8 @@ export default function App() {
         {
           eqDb: draftEq,
           enableEq: effectiveEqEnabled,
-          panning: mixResult.enable_pan ? draftPanning : undefined,
+          panning: effectivePanEnabled ? draftPanning : undefined,
+          enablePan: effectivePanEnabled,
         }
       );
       setMixResult((prev) =>
@@ -496,6 +503,7 @@ export default function App() {
               gains_db: updated.gains_db,
               enable_eq: updated.enable_eq,
               eq_db: updated.eq_db,
+              enable_pan: updated.enable_pan,
               pans: updated.pans,
               widths: updated.widths,
               enable_limiter: updated.enable_limiter,

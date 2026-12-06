@@ -140,8 +140,8 @@ export function MixerConsole({
       )
     );
 
-  const panActive = Boolean(mix?.enable_pan);
-  const hasUnsavedPanChanges = mix?.enable_pan && panningChanged(draftPanning, mix);
+  const hasUnsavedPanChanges = mix !== null && panningChanged(draftPanning, mix);
+  const panActive = Boolean(mix?.enable_pan || hasUnsavedPanChanges);
   const hasUnsavedChanges = hasUnsavedGainChanges || hasUnsavedEqChanges || hasUnsavedPanChanges;
 
   const differsFromAI =
@@ -157,7 +157,7 @@ export function MixerConsole({
               (draftEq[stem]?.[band] ?? 0) - (mix.ai_eq_db?.[stem]?.[band] ?? 0)
             ) > 0.04
         )
-      ) || (panActive && panningChanged(draftPanning, originalPanning)));
+      ) || panningChanged(draftPanning, originalPanning));
 
   const eqActiveOnMix = Boolean(mix?.enable_eq || hasUnsavedEqChanges || enableEq);
 
@@ -899,7 +899,11 @@ export function MixerConsole({
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="meta-tracked text-[#1348d8] dark:text-[#93c5fd]">Soundstage</span>
               <span className="meta-tracked">
-                {mix?.enable_pan ? `${panModelLabel} · ${PAN_MODE_LABELS[mix.pan_mode]}` : "Bypass"}
+                {mix
+                  ? mix.enable_pan
+                    ? `${panModelLabel} · ${PAN_MODE_LABELS[mix.pan_mode]}`
+                    : "Bypass · Edit manual lalu Terapkan"
+                  : "Siap · L-C-R & Width"}
               </span>
             </div>
             <div className="mt-3 grid grid-cols-3 pl-12 text-center font-mono-num text-[10px] text-[#59647d] dark:text-blue-200/55" aria-hidden="true">
@@ -925,7 +929,7 @@ export function MixerConsole({
                 );
               })}
             </div>
-            {!panActive && <p className="mt-3 text-[11px] text-[#59647d] dark:text-blue-200/60">Aktifkan Panning &amp; Width di Sound Settings, lalu buat mix.</p>}
+            {!mix && <p className="mt-3 text-[11px] text-[#59647d] dark:text-blue-200/60">Buat mix terlebih dahulu untuk mengatur pan &amp; stereo width.</p>}
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {STEM_ORDER.map((stem) => (
@@ -947,7 +951,7 @@ export function MixerConsole({
                         min={min}
                         max={max}
                         step={0.01}
-                        disabled={!panActive || !mix?.active_mask[stem] || isRerendering}
+                        disabled={!mix || !mix.active_mask[stem] || isRerendering}
                         value={value}
                         onChange={(event) => onDraftPanChange(key, stem, Number(event.target.value))}
                         className="cobalt-slider mt-1.5 w-full min-w-0"

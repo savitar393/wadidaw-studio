@@ -21,7 +21,8 @@ from wadidaw.data.pan_prompts import PanHoldoutGuard, build_pan_manifests
 from wadidaw.dsp_pan import compute_spatial_state_torch
 from wadidaw.models.pan_probe import (PanProbeModel, compute_pan_loss, export_pan_hf_assets,
                                       load_pan_probe_checkpoint)
-from wadidaw.training.pan import (PanDataset, contrast_checks, evaluate, prepare_batch, train_reference)
+from wadidaw.training.pan import (PanDataset, calibrate_gate_threshold, contrast_checks, evaluate,
+                                  prepare_batch, train_reference)
 
 
 def atomic_file(path, write):
@@ -113,7 +114,7 @@ def data_signature(records):
 def train_pan_model(*, encoder, out_dir, waveform_dir=CACHE, records=None, epochs=12,
                     batch_size=16, effective_batch=16, seed=42, device=None, preload=False,
                     resume=False, backup_dir=None, hf_assets_dir=None, load_pretrained_weights=True,
-                    patience=4, dynamic=True, stop_after=None):
+                    patience=4, dynamic=True, stop_after=None, init_audio_from=None, freeze_audio=False):
     if epochs < 1 or batch_size < 1 or effective_batch < 1 or effective_batch % batch_size or patience < 1:
         raise ValueError("Expected positive epochs, patience, and a batch size dividing effective batch")
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -127,7 +128,8 @@ def train_pan_model(*, encoder, out_dir, waveform_dir=CACHE, records=None, epoch
     if not resume and (last.exists() or (out/"best.pt").exists()):
         raise FileExistsError(f"Existing run at {out}; use --resume or another output directory")
     meta = dict(encoder=encoder, epochs=epochs, seed=seed, effective_batch=effective_batch,
-                dynamic=dynamic, patience=patience, manifest_hash=data_signature(records))
+                dynamic=dynamic, patience=patience, freeze_audio=bool(freeze_audio),
+                manifest_hash=data_signature(records))
     saved = torch.load(last, map_location="cpu", weights_only=True) if resume and last.is_file() else None
     if saved and saved["run"] != meta:
         raise ValueError("Resume configuration or dataset differs from the original run")
@@ -146,8 +148,13 @@ def train_pan_model(*, encoder, out_dir, waveform_dir=CACHE, records=None, epoch
     if saved:
         model.load_state_dict(saved["state_dict"])
     else:
+        if init_audio_from is not None and encoder == "stereo_cnn":
+            model.load_audio_branch_from(init_audio_from)
         model.set_reference_stats(*train_reference(train))
         export_pan_hf_assets(model, out/"hf_assets")
+    if freeze_audio and model.encoder is not None:
+        for mod in (model.encoder, model.spatial_mlp, model.stem_embedding, model.state_head):
+            mod.requires_grad_(False)
     optimizer = torch.optim.AdamW(model.build_param_groups())
     scheduler = _build_warmup_cosine_scheduler(optimizer, epochs * math.ceil(len(train)/effective_batch), .1)
     history, best, best_epoch = [], float("inf"), 0
@@ -168,6 +175,8 @@ def train_pan_model(*, encoder, out_dir, waveform_dir=CACHE, records=None, epoch
         loader = DataLoader(train, batch_size=batch_size, shuffle=True,
                             generator=torch.Generator().manual_seed(seed + epoch))
         model.train()
+        if freeze_audio and model.encoder is not None:
+            model.encoder.eval()
         optimizer.zero_grad(set_to_none=True)
         loss_sum, seen = 0., 0
         for idx, batch in enumerate(loader):
@@ -211,7 +220,41 @@ def train_pan_model(*, encoder, out_dir, waveform_dir=CACHE, records=None, epoch
             backup_run(out, Path(backup_dir), best_epoch)
         print(f"{encoder} seed={seed} epoch={epoch} loss={loss_sum/seen:.4f} val_macro_mae={score:.4f}",
               flush=True)
-    return {**meta, "history": history, "best_epoch": best_epoch, "best_validation_macro_mae": best}
+
+    calibration = None
+    finished = len(history) >= epochs or (len(history) - best_epoch >= patience)
+    if finished and best_epoch > 0 and model.text.use_gate:
+        best_model, _ = load_pan_probe_checkpoint(recover_best(out, best_epoch), device=device)
+        calibration = calibrate_gate_threshold(best_model, val, device)
+        if calibration["validation_macro_mae"] is not None:
+            best = float(calibration["validation_macro_mae"])
+        atomic_file(snapshot_path(out, best_epoch), lambda path: torch.save(best_model.payload(), path))
+        recover_best(out, best_epoch)
+        save_json(
+            out / "summary.json",
+            {
+                **meta,
+                "best_epoch": best_epoch,
+                "best_validation_macro_mae": best,
+                "gate_calibration": calibration,
+                "history": history,
+            },
+        )
+        if backup_dir:
+            backup_run(out, Path(backup_dir), best_epoch)
+        print(
+            f"{encoder} seed={seed} calibrated gate_threshold={calibration['threshold']:.2f} "
+            f"val_macro_mae={best:.4f} val_nfr={calibration['neutral_failure_rate']}",
+            flush=True,
+        )
+
+    return {
+        **meta,
+        "history": history,
+        "best_epoch": best_epoch,
+        "best_validation_macro_mae": best,
+        "gate_calibration": calibration,
+    }
 
 
 def evaluate_run(out, records, waveform_dir, batch_size, device, preload=False):
@@ -286,6 +329,7 @@ def main():
     p.add_argument("--encoder", choices=("text_only","stereo_cnn"), default="stereo_cnn")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--epochs", type=int, default=12)
+    p.add_argument("--patience", type=int, default=4)
     p.add_argument("--batch-size", type=int)
     p.add_argument("--effective-batch", type=int)
     p.add_argument("--out-dir", type=Path)
@@ -293,11 +337,13 @@ def main():
     p.add_argument("--waveform-dir", type=Path, default=CACHE)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--preload", action="store_true")
+    p.add_argument("--init-audio-from", type=Path, default=None)
+    p.add_argument("--freeze-audio", action="store_true")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--evaluate", action="store_true")
     mode.add_argument("--preflight", action="store_true")
     args = p.parse_args()
-    out = args.out_dir or ROOT/"outputs/pan"/args.encoder/f"seed_{args.seed}"
+    out = args.out_dir or ROOT/"outputs/pan_v2"/args.encoder/f"seed_{args.seed}"
     batch = args.batch_size or (32 if args.encoder=="text_only" else 16)
     effective = args.effective_batch or batch
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -313,8 +359,9 @@ def main():
                     backup_run(out, args.backup_dir)
             else:
                 train_pan_model(encoder=args.encoder, records=records, out_dir=out, waveform_dir=args.waveform_dir,
-                                epochs=args.epochs, batch_size=batch, effective_batch=effective, seed=args.seed,
-                                device=device, preload=args.preload, resume=args.resume, backup_dir=args.backup_dir)
+                                epochs=args.epochs, patience=args.patience, batch_size=batch, effective_batch=effective, seed=args.seed,
+                                device=device, preload=args.preload, resume=args.resume, backup_dir=args.backup_dir,
+                                init_audio_from=args.init_audio_from, freeze_audio=args.freeze_audio)
             return
         except torch.OutOfMemoryError:
             if device.type != "cuda" or batch == 1:

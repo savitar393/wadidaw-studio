@@ -116,6 +116,10 @@ class RerenderRequest(BaseModel):
     gains_db: dict[str, float] = Field(..., description="Per-stem manual gain adjustments in dB.")
     pans: dict[str, float] | None = None
     widths: dict[str, float] | None = None
+    enable_pan: bool | None = Field(
+        default=None,
+        description="Optional override to enable or bypass stereo panning & width during rerender.",
+    )
     eq_db: dict[str, dict[str, float]] | None = Field(
         default=None,
         description="Optional per-stem 3-band EQ adjustments (`low`, `mid`, `high`) in dB.",
@@ -131,6 +135,7 @@ class RerenderRequest(BaseModel):
 class RerenderResponse(BaseModel):
     mix_id: str
     gains_db: dict[str, float]
+    enable_pan: bool = False
     pans: dict[str, float] = Field(default_factory=dict)
     widths: dict[str, float] = Field(default_factory=dict)
     enable_eq: bool = False
@@ -189,6 +194,8 @@ class MixHistoryItem(BaseModel):
     gains_db: dict[str, float]
     pan_model_id: str | None = None
     pan_mode: PanMode = "prompt_only"
+    pans: dict[str, float] | None = None
+    widths: dict[str, float] | None = None
     enable_eq: bool = False
     eq_model_used: str | None = None
     eq_db: dict[str, dict[str, float]] | None = None

@@ -271,23 +271,26 @@ class ModelRegistry:
         return self.list_models()[0]
 
     def list_pan_models(self) -> list[DiscoveredModel]:
-        models = [DiscoveredModel("dsp", "DSP", "pan_rule", None, None)]
+        dsp_model = DiscoveredModel("dsp", "DSP", "pan_rule", None, None)
         directory = self.production_dir / "pan"
         try:
             selected = json.loads((directory / "selection.json").read_text())
         except (OSError, ValueError):
-            return models
+            return [dsp_model]
         if not isinstance(selected, dict):
-            return models
+            return [dsp_model]
         seed = selected.get("seed")
         if selected.get("encoder") != "stereo_cnn" or type(seed) is not int:
-            return models
+            return [dsp_model]
         run = directory / "stereo_cnn" / f"seed_{seed}"
         checkpoint = run / "best.pt"
         assets = run / "hf_assets" / "indobert"
         if checkpoint.is_file() and all((assets / name).is_file() for name in ("config.json", "tokenizer.json")):
-            models.append(DiscoveredModel("stereo_cnn", "Stereo CNN", "pan_probe", "stereo_cnn", checkpoint))
-        return models
+            cnn_model = DiscoveredModel("stereo_cnn", "Stereo CNN", "pan_probe", "stereo_cnn", checkpoint)
+            if selected.get("default") == "stereo_cnn":
+                return [cnn_model, dsp_model]
+            return [dsp_model, cnn_model]
+        return [dsp_model]
 
     def resolve_pan(self, model_id: str) -> DiscoveredModel:
         for model in self.list_pan_models():
@@ -483,6 +486,7 @@ class MixSessionStore:
         enable_eq: bool | None = None,
         pans: dict[str, float] | None = None,
         widths: dict[str, float] | None = None,
+        enable_pan: bool | None = None,
         enable_limiter: bool = True,
         target_peak_dbfs: float = -1.0,
     ) -> dict[str, Any]:
@@ -494,17 +498,32 @@ class MixSessionStore:
         with sess.render_lock:
             effective_enable_eq = sess.enable_eq if enable_eq is None else bool(enable_eq)
             chosen_eq = eq_db if eq_db is not None else sess.current_eq_db
-            pan_enabled = sess.current_pans is not None
-            if not pan_enabled and (pans is not None or widths is not None):
-                raise ValueError("Aktifkan Panning & Width saat membuat mix untuk mengubah pan atau width.")
+
+            if enable_pan is None:
+                effective_enable_pan = (
+                    sess.current_pans is not None or pans is not None or widths is not None
+                )
+            else:
+                effective_enable_pan = bool(enable_pan)
+
+            if effective_enable_pan:
+                applied_pans = pans if pans is not None else (
+                    sess.current_pans if sess.current_pans is not None else dict.fromkeys(STEM_NAMES, 0.0)
+                )
+                applied_widths = widths if widths is not None else (
+                    sess.current_widths if sess.current_widths is not None else dict.fromkeys(STEM_NAMES, 1.0)
+                )
+            else:
+                applied_pans = None
+                applied_widths = None
 
             rendered = rerender_stems_with_gains(
                 stems_stereo=stems_stereo,
                 gains_db=gains_db,
                 active_mask=sess.active_mask,
                 eq_db=chosen_eq if effective_enable_eq else None,
-                pans=pans if pans is not None else sess.current_pans,
-                widths=widths if widths is not None else sess.current_widths,
+                pans=applied_pans,
+                widths=applied_widths,
                 sample_rate=sess.sample_rate,
                 enable_limiter=enable_limiter,
                 target_peak_dbfs=target_peak_dbfs,
@@ -517,9 +536,12 @@ class MixSessionStore:
                 sess.enable_eq = effective_enable_eq
                 if eq_db is not None:
                     sess.current_eq_db = {k: dict(v) for k, v in rendered["eq_db"].items()}
-                if pan_enabled:
+                if effective_enable_pan:
                     sess.current_pans = rendered["pans"]
                     sess.current_widths = rendered["widths"]
+                elif enable_pan is False:
+                    sess.current_pans = None
+                    sess.current_widths = None
                 sess.version += 1
                 sess.last_accessed_at = time.time()
                 new_version = sess.version
@@ -529,6 +551,7 @@ class MixSessionStore:
             "gains_db": rendered["gains_db"],
             "enable_eq": effective_enable_eq,
             "eq_db": rendered["eq_db"],
+            "enable_pan": effective_enable_pan,
             "pans": rendered["pans"],
             "widths": rendered["widths"],
             "enable_limiter": enable_limiter,
