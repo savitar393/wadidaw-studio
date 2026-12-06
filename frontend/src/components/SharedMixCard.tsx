@@ -43,6 +43,16 @@ interface SharedMixCardProps {
 const FEED_PLAY_EVENT = "wadidaw:feed-play";
 const AB_FADE_SEC = 0.03;
 
+function formatSharedModelLabel(modelUsed: string): string {
+  const lower = modelUsed.toLowerCase();
+  if (lower === "encoder_probe_ast") return "AST + IndoBERT";
+  if (lower === "encoder_probe_cnn_scratch") return "CNN Scratch + IndoBERT";
+  if (lower === "encoder_probe_beats") return "BEATs + IndoBERT";
+  if (lower === "encoder_probe_mert") return "MERT + IndoBERT";
+  if (lower === "dsp_fallback") return "DSP Rule Parser";
+  return modelUsed;
+}
+
 function formatSec(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
   const s = Math.floor(sec);
@@ -644,7 +654,7 @@ export function SharedMixCard({
               )}
 
               <p className="meta-tracked text-[10px]">
-                Model: {post.model_used}
+                Model: {formatSharedModelLabel(post.model_used)}
                 {post.enable_eq ? " · 3-Band EQ" : ""}
                 {post.enable_pan ? " · Panning" : ""}
               </p>

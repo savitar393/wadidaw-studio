@@ -821,7 +821,7 @@ export function SoundSettingsCard({
                   {analysisMode === "auto_active"
                     ? "Auto · 1 Segmen 8 Detik Paling Aktif"
                     : analysisMode === "full_sliding"
-                      ? `Full Sliding AST · ~${fullWinCount} Jendela`
+                      ? `Full Sliding · ~${fullWinCount} Jendela`
                       : normalizedSegments.length === 1
                         ? `Manual · ${formatSec(activeSeg.startSec)}–${formatSec(activeSeg.endSec)} (${totalManualWindows} Jendela)`
                         : `Manual · ${normalizedSegments.length} Segmen Terpisah (${totalManualWindows} Jendela)`}

@@ -11,6 +11,8 @@ Supports:
 
 from __future__ import annotations
 
+import gc
+import os
 import threading
 import time
 from math import gcd
@@ -88,6 +90,14 @@ _DSP_SPATIAL_REFERENCE = (
 )
 
 
+def _gain_model_cache_limit() -> int:
+    raw = os.environ.get("WADIDAW_GAIN_MODEL_CACHE_SIZE", "2").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 2
+
+
 def clear_model_cache() -> None:
     """Release cached inference models from memory."""
     with _MODEL_CACHE_LOCK:
@@ -96,6 +106,7 @@ def clear_model_cache() -> None:
         _EQ_MODEL_CACHE.clear()
     with _PAN_MODEL_CACHE_LOCK:
         _PAN_MODEL_CACHE.clear()
+    gc.collect()
 
 
 def load_trained_pan_model(checkpoint_path: Path | str, device: torch.device) -> PanProbeModel:
@@ -141,6 +152,7 @@ def load_trained_eq_model(
         with _EQ_MODEL_CACHE_LOCK:
             if len(_EQ_MODEL_CACHE) >= 1:
                 _EQ_MODEL_CACHE.clear()
+                gc.collect()
             _EQ_MODEL_CACHE[cache_key] = (model, meta)
 
     return model, meta
@@ -216,10 +228,12 @@ def load_trained_model(
         meta.setdefault("model_name", model_name)
 
     if use_cache:
+        limit = _gain_model_cache_limit()
         with _MODEL_CACHE_LOCK:
             # Keep cache bounded to avoid holding multiple large Transformer models in RAM
-            if len(_MODEL_CACHE) >= 2:
+            if len(_MODEL_CACHE) >= limit:
                 _MODEL_CACHE.clear()
+                gc.collect()
             _MODEL_CACHE[cache_key] = (model, meta)
 
     return model, meta

@@ -109,6 +109,11 @@ function modelSubtitle(m: ModelInfo): string | null {
   if (m.is_default && m.id.startsWith("production:")) {
     return "Current Best Model";
   }
+  if (m.encoder === "ast") return "Audio Spectrogram Transformer";
+  if (m.encoder === "cnn_scratch") return "Ringan · 1D Waveform CNN";
+  if (m.encoder === "beats") return "Acoustic Token Transformer";
+  if (m.encoder === "mert") return "Music Representation (95M)";
+  if (m.kind === "dsp_fallback") return "Rule-Based · Tanpa Neural";
   return null;
 }
 
@@ -203,7 +208,8 @@ export function PromptComposer({
     const activeEl = isSplitMode ? splitPaneRef.current : mixPaneRef.current;
     if (!activeEl) return;
     const syncHeight = () => {
-      const next = Math.ceil(activeEl.getBoundingClientRect().height);
+      // Use offsetHeight (untransformed layout height) so scale(0.97) during transitions never clips borders.
+      const next = Math.ceil(activeEl.offsetHeight);
       if (next > 0) setSourceViewportHeight(next);
     };
     syncHeight();
@@ -211,7 +217,7 @@ export function PromptComposer({
     const ro = new ResizeObserver(syncHeight);
     ro.observe(activeEl);
     return () => ro.disconnect();
-  }, [isSplitMode, mixSourceMode, separationMessage, separationReady]);
+  }, [isSplitMode, mixSourceMode, songFile, separationMessage, separationReady]);
 
   useEffect(() => {
     if (isSplitMode && modelMenuOpen) {
@@ -396,7 +402,7 @@ export function PromptComposer({
         }`}
       >
         <div
-          className="mb-2 overflow-hidden rounded-2xl transition-[height] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="mb-2.5 overflow-hidden rounded-2xl transition-[height] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={sourceViewportHeight ? { height: `${sourceViewportHeight}px` } : undefined}
         >
           <div
@@ -583,17 +589,17 @@ export function PromptComposer({
                 isSplitMode ? "scale-100 opacity-100" : "scale-[0.97] opacity-0"
               }`}
             >
-              <div className="flex min-h-[52px] flex-col justify-center rounded-2xl border border-[#0f172a]/10 bg-white/60 px-2.5 py-2 dark:border-white/15 dark:bg-white/8">
-                <div className="flex items-center gap-2.5">
+              <div className="flex min-h-[52px] flex-col justify-center rounded-2xl border border-[#0f172a]/10 bg-white/60 px-2.5 py-1.5 dark:border-white/15 dark:bg-white/8">
+                <div className="flex items-center gap-2">
                   <label className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-blue-500 ${songPickerDisabled ? "opacity-70" : "cursor-pointer"}`}>
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#1348d8] text-white dark:bg-[#2563eb]">
                       <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                     <span className="min-w-0">
-                      <span className="block truncate text-[12.5px] font-semibold text-[#111626] dark:text-white">
+                      <span className="block truncate text-[12.5px] leading-tight font-semibold text-[#111626] dark:text-white">
                         {songFile?.name ?? "Pilih satu lagu"}
                       </span>
-                      <span className="block text-[10px] text-[#59647d] dark:text-blue-100/65">
+                      <span className="mt-0.5 block text-[10px] leading-tight text-[#59647d] dark:text-blue-100/65">
                         {songFile
                           ? `${audioFileFormat(songFile)} · ${formatCompactSize(songFile.size)}`
                           : "WAV atau FLAC"}
@@ -613,6 +619,17 @@ export function PromptComposer({
                       }}
                     />
                   </label>
+                  {songFile && (
+                    <button
+                      type="button"
+                      disabled={separationBusy || isSubmitting}
+                      onClick={() => onSongChange(null)}
+                      aria-label={`Hapus ${songFile.name}`}
+                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#59647d] transition-colors hover:bg-[#0f172a]/8 hover:text-[#111626] disabled:cursor-default disabled:opacity-40 dark:text-blue-100/65 dark:hover:bg-white/15 dark:hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={!songFile || songPickerDisabled || separationReady}
@@ -757,20 +774,18 @@ export function PromptComposer({
                     <span>Demo</span>
                   </button>
                 )}
-                {canClearSource && (
+                {!isSplitMode && canClearSource && (
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={isSplitMode && (separationBusy || isSubmitting)}
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      if (isSplitMode) onSongChange(null);
-                      else onClearAllStems();
+                      onClearAllStems();
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-red-700 transition-colors hover:bg-red-50 disabled:cursor-default disabled:opacity-45 dark:text-red-300 dark:hover:bg-red-500/20"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-red-700 transition-colors hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/20"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    <span>{isSplitMode ? "Hapus" : "Hapus Semua"}</span>
+                    <span>Hapus Semua</span>
                   </button>
                 )}
               </div>

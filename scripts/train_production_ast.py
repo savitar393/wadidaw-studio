@@ -64,6 +64,7 @@ DEFAULT_PROMPTS_DIR = ROOT / "data" / "prompts"
 DEFAULT_WAVEFORM_DIR = ROOT / "data" / "cache" / "waveform16k"
 DEFAULT_MEL_POWER_FILE = ROOT / "data" / "cache" / "stem_mel_power_16k.npz"
 DEFAULT_OUT_DIR = ROOT / "outputs" / "production"
+DEFAULT_GAIN_PROD_ROOT = DEFAULT_OUT_DIR / "gain"
 
 
 def seed_everything(seed: int) -> None:
@@ -302,6 +303,30 @@ def _strip_per_song(metrics: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
+def _write_history_csv(hist_csv: Path, history: list[dict[str, Any]]) -> None:
+    if not history:
+        return
+    tmp = hist_csv.with_suffix(f".csv.tmp.{os.getpid()}")
+    with tmp.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(history[0].keys()))
+        writer.writeheader()
+        writer.writerows(history)
+    os.replace(tmp, hist_csv)
+
+
+def _sync_bundle_to_drive(src_dir: Path, dst_dir: Path, *, exclude_resume: bool = False) -> None:
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for item in sorted(src_dir.rglob("*")):
+        if not item.is_file():
+            continue
+        if exclude_resume and item.stem.lower().endswith("_resume"):
+            continue
+        rel = item.relative_to(src_dir)
+        target = dst_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, target)
+
+
 def train_production_model(
     *,
     encoder: str = "ast",
@@ -339,11 +364,51 @@ def train_production_model(
     skip_test_eval: bool = False,
     text_branch_override: nn.Module | None = None,
     drive_sync_dir: Path | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
-    """Train a production EncoderProbeModel with full train-vs-val logging and leak-free augmentation."""
+    """Train a production EncoderProbeModel with full train-vs-val logging, resume, and leak-free augmentation."""
     seed_everything(seed)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    ckpt_filename = checkpoint_name or f"{encoder}_indobert_prod_best.pt"
+    ckpt_path = out_dir / ckpt_filename
+    resume_path = out_dir / f"{encoder}_indobert_prod_resume.pt"
+    summary_path = out_dir / "production_summary.json"
+    hist_csv = out_dir / "train_history.csv"
+
+    # Pull completed run or in-progress resume artifacts from Drive when `--resume` is active
+    if resume and drive_sync_dir is not None:
+        drive_dir = Path(drive_sync_dir)
+        drive_summary = drive_dir / "production_summary.json"
+        drive_ckpt = drive_dir / ckpt_filename
+        if not summary_path.is_file() and drive_summary.is_file() and drive_ckpt.is_file():
+            shutil.copytree(drive_dir, out_dir, dirs_exist_ok=True)
+            print(f"[resume] restored completed {encoder} bundle from {drive_dir}", flush=True)
+        else:
+            drive_resume = drive_dir / resume_path.name
+            if drive_resume.is_file() and (
+                not resume_path.is_file() or drive_resume.stat().st_mtime > resume_path.stat().st_mtime
+            ):
+                shutil.copy2(drive_resume, resume_path)
+                print(f"[resume] pulled {resume_path.name} from {drive_dir}", flush=True)
+            if drive_ckpt.is_file() and (
+                not ckpt_path.is_file() or drive_ckpt.stat().st_mtime > ckpt_path.stat().st_mtime
+            ):
+                shutil.copy2(drive_ckpt, ckpt_path)
+            drive_hist = drive_dir / hist_csv.name
+            if drive_hist.is_file() and not hist_csv.is_file():
+                shutil.copy2(drive_hist, hist_csv)
+
+    if resume and summary_path.is_file() and ckpt_path.is_file() and (out_dir / "hf_assets").is_dir():
+        existing = json.loads(summary_path.read_text(encoding="utf-8"))
+        if int(existing.get("config", {}).get("epochs", 0)) >= int(epochs) or int(existing.get("epochs_run", 0)) >= int(epochs):
+            print(
+                f"[resume] encoder={encoder} already complete at {out_dir} "
+                f"(best_ep={existing.get('best_epoch')}, val_mae={existing.get('validation', {}).get('mae_db')}); skipping.",
+                flush=True,
+            )
+            return existing
 
     if train_manifest is None or val_manifest is None:
         manifests = ensure_prompts_full_manifests()
@@ -457,6 +522,13 @@ def train_production_model(
         text_branch_override=text_branch_override,
     ).to(device)
     set_encoder_dropout(model.encoder, dropout_audio)
+    if "beats_cfg" in model.config:
+        config["beats_cfg"] = dict(model.config["beats_cfg"])
+
+    # Export offline config/tokenizer/remote-code assets immediately so interrupted runs remain deployable
+    export_hf_assets(model, out_dir / "hf_assets")
+    if drive_sync_dir is not None:
+        _sync_bundle_to_drive(out_dir / "hf_assets", Path(drive_sync_dir) / "hf_assets")
 
     groups = model.build_param_groups(config)
     optimizer = torch.optim.AdamW(groups, weight_decay=0.0)
@@ -472,140 +544,192 @@ def train_production_model(
 
     best: dict[str, Any] = {"val_mae": float("inf"), "epoch": 0, "state": None, "metrics": {}}
     history: list[dict[str, Any]] = []
-    t0 = time.time()
+    start_epoch = 1
+    prior_elapsed_sec = 0.0
+    already_early_stopped = False
 
-    ckpt_filename = checkpoint_name or f"{encoder}_indobert_prod_best.pt"
-    ckpt_path = out_dir / ckpt_filename
-
-    for epoch in range(1, int(epochs) + 1):
-        ep_t0 = time.time()
-        train_ds.set_epoch(epoch)
-        model.train()
-        optimizer.zero_grad(set_to_none=True)
-
-        train_loss_sum = 0.0
-        train_gain_abs_err = 0.0
-        train_bal_abs_err = 0.0
-        train_active_elems = 0
-        train_batches = 0
-
-        for step, batch in enumerate(train_loader):
-            audio = batch["waveform"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
-            mask = batch["active_mask"].to(device=device, non_blocking=pin_mem)
-            g_true = batch["gains_db"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
-            l_true = batch["loudness_db"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
-            r_true = batch["balance_target"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
-
-            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
-                out = model(audio, batch["prompt"], active_mask=mask, clamp_output=False)
-                losses = compute_multimodal_loss(
-                    out,
-                    g_true,
-                    l_true,
-                    r_true,
-                    active_mask=mask,
-                    lambda_loudness=lam_l,
-                    lambda_balance=lam_r,
-                )
-                loss = losses["loss"]
-
-            if not torch.isfinite(loss):
-                raise RuntimeError(f"Non-finite training loss at epoch {epoch}, step {step}")
-
-            scaler.scale(loss / accum).backward()
-            if (step + 1) % accum == 0 or (step + 1) == len(train_loader):
-                if grad_clip > 0:
-                    scaler.unscale_(optimizer)
-                    nn.utils.clip_grad_norm_(all_params, grad_clip)
-                scaler.step(optimizer)
-                scaler.update()
-                optimizer.zero_grad(set_to_none=True)
-                scheduler.step()
-
-            with torch.no_grad():
-                mask_f = mask.to(dtype=torch.float32)
-                active_n = int(mask_f.sum().item())
-                train_loss_sum += float(loss.detach().item())
-                train_gain_abs_err += float(((out["gains_pred"].detach() - g_true).abs() * mask_f).sum().item())
-                train_bal_abs_err += float(((out["balance_pred"].detach() - r_true).abs() * mask_f).sum().item())
-                train_active_elems += active_n
-                train_batches += 1
-
-        train_loss_avg = train_loss_sum / max(1, train_batches)
-        train_gain_mae = train_gain_abs_err / max(1, train_active_elems)
-        train_bal_mae = train_bal_abs_err / max(1, train_active_elems)
-
-        with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
-            val_metrics = evaluate_model(model, val_loader, device=device)
-
-        ep_sec = time.time() - ep_t0
-        lrs = [float(grp["lr"]) for grp in optimizer.param_groups]
-        row = {
-            "epoch": epoch,
-            "epoch_sec": round(ep_sec, 1),
-            "train_loss": round(train_loss_avg, 5),
-            "train_gain_mae_db": round(train_gain_mae, 4),
-            "train_balance_mae_db": round(train_bal_mae, 4),
-            "val_mae_db": val_metrics["mae_db"],
-            "val_rmse_db": val_metrics["rmse_db"],
-            "val_band_mae_db": val_metrics["band_mae_db"],
-            "val_balance_mae_db": val_metrics["balance_mae_db"],
-            "val_success_1db": val_metrics["success_rate_1db"],
-            "val_adherence": val_metrics["instruction_adherence"],
-            "val_direction_acc": val_metrics["intent_direction_acc"],
-            "lr_audio": lrs[0] if len(lrs) > 0 else 0.0,
-            "lr_text": lrs[1] if len(lrs) > 1 else 0.0,
-        }
-        history.append(row)
+    if resume and resume_path.is_file():
+        r_payload = torch.load(resume_path, map_location="cpu", weights_only=False)
+        if str(r_payload.get("encoder")) != encoder:
+            raise ValueError(
+                f"Resume checkpoint encoder mismatch: expected {encoder!r}, found {r_payload.get('encoder')!r}"
+            )
+        model.load_state_dict(r_payload["model_state_dict"], strict=True)
+        optimizer.load_state_dict(r_payload["optimizer_state_dict"])
+        scheduler.load_state_dict(r_payload["scheduler_state_dict"])
+        if use_scaler and r_payload.get("scaler_state_dict"):
+            scaler.load_state_dict(r_payload["scaler_state_dict"])
+        best["val_mae"] = float(r_payload.get("best_val_mae", float("inf")))
+        best["epoch"] = int(r_payload.get("best_epoch", 0))
+        best["metrics"] = dict(r_payload.get("best_metrics") or {})
+        history = list(r_payload.get("history") or [])
+        start_epoch = int(r_payload.get("epoch", 0)) + 1
+        prior_elapsed_sec = float(r_payload.get("elapsed_sec", 0.0))
+        already_early_stopped = bool(r_payload.get("early_stopped", False))
+        if ckpt_path.is_file():
+            best_ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            best["state"] = best_ckpt.get("state_dict")
         print(
-            f"[ep {epoch:02d}/{epochs}] ({ep_sec:.0f}s) "
-            f"train_MAE={train_gain_mae:.4f} (bal={train_bal_mae:.4f}) | "
-            f"val_MAE={val_metrics['mae_db']:.4f} (bal={val_metrics['balance_mae_db']:.4f}) | "
-            f"adh={val_metrics['instruction_adherence']:.1f}% | suc1={val_metrics['success_rate_1db']:.1f}%",
+            f"[resume] resumed encoder={encoder} from epoch {start_epoch - 1}/{epochs} "
+            f"(best_ep={best['epoch']}, best_val_mae={best['val_mae']:.4f})",
             flush=True,
         )
 
-        if float(val_metrics["mae_db"]) < float(best["val_mae"]) - 1e-4:
-            best = {
-                "val_mae": float(val_metrics["mae_db"]),
+    t0 = time.time()
+
+    if not already_early_stopped:
+        for epoch in range(start_epoch, int(epochs) + 1):
+            ep_t0 = time.time()
+            train_ds.set_epoch(epoch)
+            model.train()
+            optimizer.zero_grad(set_to_none=True)
+
+            train_loss_sum = 0.0
+            train_gain_abs_err = 0.0
+            train_bal_abs_err = 0.0
+            train_active_elems = 0
+            train_batches = 0
+
+            for step, batch in enumerate(train_loader):
+                audio = batch["waveform"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
+                mask = batch["active_mask"].to(device=device, non_blocking=pin_mem)
+                g_true = batch["gains_db"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
+                l_true = batch["loudness_db"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
+                r_true = batch["balance_target"].to(device=device, dtype=torch.float32, non_blocking=pin_mem)
+
+                with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
+                    out = model(audio, batch["prompt"], active_mask=mask, clamp_output=False)
+                    losses = compute_multimodal_loss(
+                        out,
+                        g_true,
+                        l_true,
+                        r_true,
+                        active_mask=mask,
+                        lambda_loudness=lam_l,
+                        lambda_balance=lam_r,
+                    )
+                    loss = losses["loss"]
+
+                if not torch.isfinite(loss):
+                    raise RuntimeError(f"Non-finite training loss at epoch {epoch}, step {step}")
+
+                scaler.scale(loss / accum).backward()
+                if (step + 1) % accum == 0 or (step + 1) == len(train_loader):
+                    if grad_clip > 0:
+                        scaler.unscale_(optimizer)
+                        nn.utils.clip_grad_norm_(all_params, grad_clip)
+                    scaler.step(optimizer)
+                    scaler.update()
+                    optimizer.zero_grad(set_to_none=True)
+                    scheduler.step()
+
+                with torch.no_grad():
+                    mask_f = mask.to(dtype=torch.float32)
+                    active_n = int(mask_f.sum().item())
+                    train_loss_sum += float(loss.detach().item())
+                    train_gain_abs_err += float(((out["gains_pred"].detach() - g_true).abs() * mask_f).sum().item())
+                    train_bal_abs_err += float(((out["balance_pred"].detach() - r_true).abs() * mask_f).sum().item())
+                    train_active_elems += active_n
+                    train_batches += 1
+
+            train_loss_avg = train_loss_sum / max(1, train_batches)
+            train_gain_mae = train_gain_abs_err / max(1, train_active_elems)
+            train_bal_mae = train_bal_abs_err / max(1, train_active_elems)
+
+            with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=amp):
+                val_metrics = evaluate_model(model, val_loader, device=device)
+
+            ep_sec = time.time() - ep_t0
+            lrs = [float(grp["lr"]) for grp in optimizer.param_groups]
+            row = {
                 "epoch": epoch,
-                "state": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
-                "metrics": _strip_per_song(val_metrics),
+                "epoch_sec": round(ep_sec, 1),
+                "train_loss": round(train_loss_avg, 5),
+                "train_gain_mae_db": round(train_gain_mae, 4),
+                "train_balance_mae_db": round(train_bal_mae, 4),
+                "val_mae_db": val_metrics["mae_db"],
+                "val_rmse_db": val_metrics["rmse_db"],
+                "val_band_mae_db": val_metrics["band_mae_db"],
+                "val_balance_mae_db": val_metrics["balance_mae_db"],
+                "val_success_1db": val_metrics["success_rate_1db"],
+                "val_adherence": val_metrics["instruction_adherence"],
+                "val_direction_acc": val_metrics["intent_direction_acc"],
+                "lr_audio": lrs[0] if len(lrs) > 0 else 0.0,
+                "lr_text": lrs[1] if len(lrs) > 1 else 0.0,
             }
-            # Persist best checkpoint immediately so Colab/Kaggle disconnect never loses progress
-            tmp_ckpt = ckpt_path.with_suffix(f".pt.tmp.{os.getpid()}")
+            history.append(row)
+            _write_history_csv(hist_csv, history)
+            print(
+                f"[ep {epoch:02d}/{epochs}] ({ep_sec:.0f}s) "
+                f"train_MAE={train_gain_mae:.4f} (bal={train_bal_mae:.4f}) | "
+                f"val_MAE={val_metrics['mae_db']:.4f} (bal={val_metrics['balance_mae_db']:.4f}) | "
+                f"adh={val_metrics['instruction_adherence']:.1f}% | suc1={val_metrics['success_rate_1db']:.1f}%",
+                flush=True,
+            )
+
+            improved = float(val_metrics["mae_db"]) < float(best["val_mae"]) - 1e-4
+            if improved:
+                best = {
+                    "val_mae": float(val_metrics["mae_db"]),
+                    "epoch": epoch,
+                    "state": {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
+                    "metrics": _strip_per_song(val_metrics),
+                }
+                # Persist best checkpoint immediately so Colab/Kaggle disconnect never loses progress
+                tmp_ckpt = ckpt_path.with_suffix(f".pt.tmp.{os.getpid()}")
+                torch.save(
+                    {
+                        "state_dict": best["state"],
+                        "config": config,
+                        "encoder": encoder,
+                        "mode": "bimodal",
+                        "seed": seed,
+                        "protocol_version": "production_retrain_v1",
+                        "best_epoch": best["epoch"],
+                        "validation": best["metrics"],
+                        "history": history,
+                    },
+                    tmp_ckpt,
+                )
+                os.replace(tmp_ckpt, ckpt_path)
+
+            early_stop_now = (not improved) and (patience > 0 and (epoch - int(best["epoch"])) >= patience)
+
+            # Persist per-epoch resume state (weights + optimizer + scheduler + history)
+            tmp_resume = resume_path.with_suffix(f".pt.tmp.{os.getpid()}")
             torch.save(
                 {
-                    "state_dict": best["state"],
-                    "config": config,
                     "encoder": encoder,
-                    "mode": "bimodal",
-                    "seed": seed,
-                    "protocol_version": "production_retrain_v1",
+                    "epoch": epoch,
+                    "model_state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
+                    "scaler_state_dict": scaler.state_dict() if use_scaler else None,
+                    "best_val_mae": best["val_mae"],
                     "best_epoch": best["epoch"],
-                    "validation": best["metrics"],
+                    "best_metrics": best["metrics"],
                     "history": history,
+                    "elapsed_sec": prior_elapsed_sec + (time.time() - t0),
+                    "early_stopped": early_stop_now,
                 },
-                tmp_ckpt,
+                tmp_resume,
             )
-            os.replace(tmp_ckpt, ckpt_path)
-            # Persist CSV history & optional Drive backup on every new best epoch
-            hist_csv = out_dir / "train_history.csv"
-            with hist_csv.open("w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=list(history[0].keys()))
-                writer.writeheader()
-                writer.writerows(history)
+            os.replace(tmp_resume, resume_path)
+
             if drive_sync_dir is not None:
                 dst = Path(drive_sync_dir)
                 dst.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ckpt_path, dst / ckpt_path.name)
                 shutil.copy2(hist_csv, dst / hist_csv.name)
-                print(f"  [sync] backed up best checkpoint (ep {epoch}) -> {dst}", flush=True)
-        elif patience > 0 and (epoch - int(best["epoch"])) >= patience:
-            print(f"Early stop at epoch {epoch} (best epoch {best['epoch']})", flush=True)
-            break
+                shutil.copy2(resume_path, dst / resume_path.name)
+                if improved:
+                    shutil.copy2(ckpt_path, dst / ckpt_path.name)
+                    print(f"  [sync] backed up best checkpoint (ep {epoch}) -> {dst}", flush=True)
 
-    # Export lightweight HF config/tokenizer assets alongside checkpoint for offline FastAPI startup
+            if early_stop_now:
+                print(f"Early stop at epoch {epoch} (best epoch {best['epoch']})", flush=True)
+                break
+
+    # Re-export HF/BEATs/MERT offline assets cleanly
     export_hf_assets(model, out_dir / "hf_assets")
 
     # Release train/val RAM caches before test evaluation (important on 12.7 GB Colab T4)
@@ -614,6 +738,8 @@ def train_production_model(
     gc.collect()
 
     # Restore best validation weights for one-shot test evaluation
+    if best["state"] is None and ckpt_path.is_file():
+        best["state"] = torch.load(ckpt_path, map_location="cpu", weights_only=False).get("state_dict")
     if best["state"] is not None:
         model.load_state_dict(best["state"])
 
@@ -670,12 +796,7 @@ def train_production_model(
         os.replace(tmp_ckpt, ckpt_path)
 
     # Write CSV training history
-    hist_csv = out_dir / "train_history.csv"
-    if history:
-        with hist_csv.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(history[0].keys()))
-            writer.writeheader()
-            writer.writerows(history)
+    _write_history_csv(hist_csv, history)
 
     summary = {
         "protocol_version": "production_retrain_v1",
@@ -683,7 +804,7 @@ def train_production_model(
         "mode": "bimodal",
         "seed": seed,
         "device": str(device),
-        "train_sec": round(time.time() - t0, 1),
+        "train_sec": round(prior_elapsed_sec + (time.time() - t0), 1),
         "best_epoch": best["epoch"],
         "epochs_run": len(history),
         "config": config,
@@ -694,14 +815,18 @@ def train_production_model(
         "test_synthetic": test_synth_metrics,
         "history": history,
     }
-    (out_dir / "production_summary.json").write_text(
+    summary_path.write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     if drive_sync_dir is not None:
         dst = Path(drive_sync_dir)
-        dst.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(out_dir, dst, dirs_exist_ok=True)
+        _sync_bundle_to_drive(out_dir, dst, exclude_resume=True)
+        drive_resume = dst / resume_path.name
+        if drive_resume.is_file():
+            drive_resume.unlink(missing_ok=True)
         print(f"[sync] final production outputs synced -> {dst}", flush=True)
+    if resume_path.is_file():
+        resume_path.unlink(missing_ok=True)
 
     del model, optimizer, scheduler, scaler
     gc.collect()
@@ -712,7 +837,9 @@ def train_production_model(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Production retrain (> 5 epochs) for AST + IndoBERT.")
+    parser = argparse.ArgumentParser(
+        description="Production Gain Staging training (> 5 epochs) for AST / CNN Scratch / BEATs / MERT + IndoBERT."
+    )
     parser.add_argument("--encoder", default="ast", choices=("ast", "cnn_scratch", "mert", "beats"))
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--patience", type=int, default=4)
@@ -732,13 +859,16 @@ def main() -> None:
     parser.add_argument("--no-dynamic-g0", action="store_true")
     parser.add_argument("--no-amp", action="store_true")
     parser.add_argument("--preload", action="store_true")
+    parser.add_argument("--resume", action="store_true")
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--waveform-dir", type=Path, default=DEFAULT_WAVEFORM_DIR)
-    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--drive-sync-dir", type=Path, default=None)
     parser.add_argument("--max-samples", type=int, default=None)
     parser.add_argument("--skip-test-eval", action="store_true")
     args = parser.parse_args()
+
+    resolved_out_dir = args.out_dir if args.out_dir is not None else (DEFAULT_GAIN_PROD_ROOT / args.encoder)
 
     bs_candidates = list(
         dict.fromkeys(
@@ -772,10 +902,11 @@ def main() -> None:
                 preload_waveform=args.preload,
                 num_workers=args.num_workers,
                 waveform_dir=args.waveform_dir,
-                out_dir=args.out_dir,
+                out_dir=resolved_out_dir,
                 drive_sync_dir=args.drive_sync_dir,
                 max_samples=args.max_samples,
                 skip_test_eval=args.skip_test_eval,
+                resume=args.resume,
             )
             break
         except torch.cuda.OutOfMemoryError as exc:

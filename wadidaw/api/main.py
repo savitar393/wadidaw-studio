@@ -196,7 +196,7 @@ def create_app(
     app = FastAPI(
         title="WadiDAW Studio API",
         version="2.1.0",
-        description="Text-Guided Automatic Gain Staging Multimodal API (AST + IndoBERT) with RBAC",
+        description="Text-Guided Automatic Gain Staging Multimodal API (AST / CNN Scratch / BEATs / MERT + IndoBERT) with RBAC",
         lifespan=lifespan,
     )
 

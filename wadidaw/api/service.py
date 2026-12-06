@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 import tempfile
@@ -105,42 +106,64 @@ def _is_resume_checkpoint_path(path: Path) -> bool:
     return path.stem.lower().endswith("_resume")
 
 
+_GAIN_ENCODER_META: dict[str, tuple[str, int]] = {
+    "ast": ("AST", 1),
+    "cnn_scratch": ("CNN Scratch", 2),
+    "beats": ("BEATs", 3),
+    "mert": ("MERT", 4),
+}
+
+
+def _detect_gain_encoder(path: Path) -> str | None:
+    candidates = [path.stem.lower()]
+    if path.parent.name:
+        candidates.append(path.parent.name.lower())
+    for text in candidates:
+        tokens = set(re.split(r"[^a-z0-9]+", text))
+        if "cnn_scratch" in text or "scratch" in tokens:
+            return "cnn_scratch"
+        if "beats" in tokens:
+            return "beats"
+        if "mert" in tokens:
+            return "mert"
+        if "ast" in tokens:
+            return "ast"
+    return None
+
+
 def _infer_model_descriptor(path: Path, source_group: str) -> DiscoveredModel:
     stem = path.stem
     lower = stem.lower()
-    if "ast" in lower:
-        encoder = "ast"
-    elif "beats" in lower:
-        encoder = "beats"
-    elif "mert" in lower:
-        encoder = "mert"
-    elif "cnn_scratch" in lower or "scratch" in lower:
-        encoder = "cnn_scratch"
-    else:
-        encoder = None
+    encoder = _detect_gain_encoder(path)
 
     is_probe = source_group in ("production", "experiments_full") or "prod" in lower or "bimodal_final" in lower
     kind = "encoder_probe" if is_probe else "legacy_fusion"
+    enc_meta = _GAIN_ENCODER_META.get(encoder) if encoder else None
+    enc_display = enc_meta[0] if enc_meta else (encoder.upper() if encoder else "Model")
 
-    if stem == "ast_indobert_prod_best":
-        priority = 1
-        label = "AST + IndoBERT"
-    elif stem.startswith("bimodal_final_ast"):
-        priority = 2
-        label = f"AST + IndoBERT ({stem.replace('bimodal_final_', '')})"
+    if source_group == "production" and enc_meta is not None:
+        canonical_stems = {f"{encoder}_indobert_prod_best", "best"}
+        if lower in canonical_stems:
+            priority = enc_meta[1]
+            label = f"{enc_display} + IndoBERT"
+        else:
+            priority = 5 + enc_meta[1]
+            label = f"{enc_display} + IndoBERT ({stem})"
+    elif stem.startswith("bimodal_final_"):
+        priority = 10 + (enc_meta[1] if enc_meta else 5)
+        label = f"{enc_display} + IndoBERT ({stem.replace('bimodal_final_', '')})"
     elif source_group == "production":
-        priority = 5
-        enc_label = (encoder or "Model").upper()
-        label = f"{enc_label} + IndoBERT ({stem})"
+        priority = 15
+        label = f"{enc_display} + IndoBERT ({stem})"
     elif source_group == "experiments_full":
-        priority = 10
-        enc_label = (encoder or "Model").upper()
-        label = f"{enc_label} Experiment ({stem})"
-    else:
         priority = 20
+        label = f"{enc_display} Experiment ({stem})"
+    else:
+        priority = 30
         label = f"Legacy {stem.replace('_best', '').upper()}"
 
-    model_id = f"{source_group}:{stem}"
+    id_suffix = f"{encoder}_{stem}" if (lower == "best" and encoder) else stem
+    model_id = f"{source_group}:{id_suffix}"
     return DiscoveredModel(
         id=model_id,
         label=label,

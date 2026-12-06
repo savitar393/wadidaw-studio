@@ -38,8 +38,11 @@ from wadidaw.data.prompt_augmentation import (
 )
 from wadidaw.data.prompts import STEM_NAMES
 from wadidaw.models.encoder_probe import (
+    DEFAULT_BEATS_CFG,
     EncoderProbeModel,
+    _export_remote_code_files,
     compute_level_features,
+    export_hf_assets,
     load_encoder_probe_checkpoint,
 )
 from scripts.train_production_ast import ensure_prompts_full_manifests, train_production_model
@@ -1226,6 +1229,268 @@ class ProductionStackTests(unittest.TestCase):
                 del_res = client.delete(f"/api/explore/posts/{mut_post['id']}", headers=tok_a)
                 self.assertEqual(del_res.status_code, 200)
                 self.assertEqual(len(list(db.published_audio_dir.glob("*.mp3"))), 2)
+
+    def test_multi_encoder_registry_discovery_labels_and_priority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            prod = Path(tmp) / "production"
+            gain = prod / "gain"
+            for enc in ("mert", "beats", "cnn_scratch", "ast"):
+                enc_dir = gain / enc
+                enc_dir.mkdir(parents=True)
+                (enc_dir / f"{enc}_indobert_prod_best.pt").write_bytes(b"stub")
+                # Resume checkpoints must be excluded from discovery
+                (enc_dir / f"{enc}_indobert_prod_resume.pt").write_bytes(b"resume")
+            # Folder name containing 'ast' as substring ('fast_custom') must not falsely match 'ast'
+            fast_dir = gain / "fast_custom"
+            fast_dir.mkdir(parents=True)
+            (fast_dir / "custom_prod_best.pt").write_bytes(b"stub")
+
+            registry = ModelRegistry(
+                production_dir=prod,
+                experiments_dir=Path(tmp) / "exp",
+                legacy_dir=Path(tmp) / "legacy",
+            )
+            models = registry.list_models()
+            ids = [m.id for m in models]
+            self.assertEqual(
+                ids[:4],
+                [
+                    "production:ast_indobert_prod_best",
+                    "production:cnn_scratch_indobert_prod_best",
+                    "production:beats_indobert_prod_best",
+                    "production:mert_indobert_prod_best",
+                ],
+            )
+            self.assertEqual(
+                [m.label for m in models[:4]],
+                [
+                    "AST + IndoBERT",
+                    "CNN Scratch + IndoBERT",
+                    "BEATs + IndoBERT",
+                    "MERT + IndoBERT",
+                ],
+            )
+            self.assertEqual([m.encoder for m in models[:4]], ["ast", "cnn_scratch", "beats", "mert"])
+            self.assertTrue(all("_resume" not in mid for mid in ids))
+            custom_entry = next(m for m in models if m.id == "production:custom_prod_best")
+            self.assertIsNone(custom_entry.encoder)
+            self.assertEqual(models[-1].id, "dsp_fallback")
+
+            # Verify generic `best.pt` names under distinct encoder folders do not collide
+            prod2 = Path(tmp) / "prod2"
+            for enc in ("beats", "mert"):
+                d = prod2 / "gain" / enc
+                d.mkdir(parents=True)
+                (d / "best.pt").write_bytes(b"stub")
+            reg2 = ModelRegistry(production_dir=prod2, experiments_dir=Path(tmp) / "e2", legacy_dir=Path(tmp) / "l2")
+            ids2 = [m.id for m in reg2.list_models()]
+            self.assertIn("production:beats_best", ids2)
+            self.assertIn("production:mert_best", ids2)
+
+    def test_beats_offline_export_and_checkpoint_roundtrip(self) -> None:
+        tiny_beats_cfg = {
+            **DEFAULT_BEATS_CFG,
+            "embed_dim": 32,
+            "encoder_layers": 1,
+            "encoder_embed_dim": 32,
+            "encoder_ffn_embed_dim": 64,
+            "encoder_attention_heads": 2,
+            "conv_pos": 8,
+            "conv_pos_groups": 4,
+            "num_buckets": 32,
+            "max_distance": 64,
+        }
+        torch.manual_seed(7)
+        model = EncoderProbeModel(
+            encoder_name="beats",
+            mode="audio_only",
+            config={"d_model": 32, "beats_cfg": tiny_beats_cfg},
+            load_pretrained_weights=False,
+        ).eval()
+        self.assertEqual(model.config["beats_cfg"]["encoder_layers"], 1)
+
+        wf = torch.randn(1, 4, SAMPLE_RATE_MODEL)
+        with torch.no_grad():
+            expected = model(wf, [""])["gains_pred"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "beats"
+            run_dir.mkdir(parents=True)
+            export_hf_assets(model, run_dir / "hf_assets")
+            cfg_file = run_dir / "hf_assets" / "beats" / "config.json"
+            self.assertTrue(cfg_file.is_file())
+            self.assertEqual(json.loads(cfg_file.read_text(encoding="utf-8"))["encoder_embed_dim"], 32)
+
+            # 1. Reload via embedded `config["beats_cfg"]`
+            ckpt_with_cfg = run_dir / "beats_indobert_prod_best.pt"
+            torch.save(
+                {"state_dict": model.state_dict(), "config": model.config, "encoder": "beats", "mode": "audio_only"},
+                ckpt_with_cfg,
+            )
+            reloaded, _ = load_encoder_probe_checkpoint(ckpt_with_cfg, device="cpu")
+            with torch.no_grad():
+                actual = reloaded(wf, [""])["gains_pred"]
+            self.assertTrue(torch.allclose(expected, actual, atol=1e-5))
+
+            # 2. Reload via sibling `hf_assets/beats/config.json` when `beats_cfg` is omitted from checkpoint config
+            cfg_without_beats = {k: v for k, v in model.config.items() if k != "beats_cfg"}
+            ckpt_assets_only = run_dir / "beats_assets_only.pt"
+            torch.save(
+                {"state_dict": model.state_dict(), "config": cfg_without_beats, "encoder": "beats", "mode": "audio_only"},
+                ckpt_assets_only,
+            )
+            reloaded2, _ = load_encoder_probe_checkpoint(ckpt_assets_only, device="cpu")
+            with torch.no_grad():
+                actual2 = reloaded2(wf, [""])["gains_pred"]
+            self.assertTrue(torch.allclose(expected, actual2, atol=1e-5))
+
+    def test_export_remote_code_files_normalizes_auto_map(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            enc_dir = Path(tmp) / "mert"
+            enc_dir.mkdir(parents=True)
+            cfg_path = enc_dir / "config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "model_type": "mert_model",
+                        "auto_map": {
+                            "AutoConfig": "m-a-p/MERT-v1-95M--configuration_MERT.MERTConfig",
+                            "AutoModel": "m-a-p/MERT-v1-95M--modeling_MERT.MERTModel",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            _export_remote_code_files(enc_dir, (_MockTextBranch(),))
+            updated = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                updated["auto_map"],
+                {
+                    "AutoConfig": "configuration_MERT.MERTConfig",
+                    "AutoModel": "modeling_MERT.MERTModel",
+                },
+            )
+            self.assertTrue((enc_dir / Path(__file__).name).is_file())
+
+    def test_production_retrain_resume_and_skip_complete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            wf_dir = tmp_dir / "wf16k" / "train"
+            wf_val_dir = tmp_dir / "wf16k" / "validation"
+            wf_dir.mkdir(parents=True)
+            wf_val_dir.mkdir(parents=True)
+
+            rng = np.random.default_rng(123)
+            train_rows, val_rows = [], []
+            for idx in range(2):
+                wf = (rng.normal(0.0, 0.08, size=(4, EXCERPT_FRAMES_16K))).astype(np.float32)
+                np.save(wf_dir / f"tr_{idx:02d}.npy", wf)
+                l_raw = measure_loudness_db(wf)
+                r = np.array([2.0, 0.0, -1.0, -1.0], dtype=np.float32)
+                t = compute_gain_targets(l_raw, r, g0_db=np.zeros(4, dtype=np.float32))
+                train_rows.append(
+                    {
+                        "id": f"tr_{idx}",
+                        "song": f"ArtistA - Song{idx}",
+                        "split": "train",
+                        "audio_path": f"data/cache/logmel/train/tr_{idx:02d}.npy",
+                        "prompt": "vokal lebih maju",
+                        "prompt_template": "t1",
+                        "g0_db": [0.0, 0.0, 0.0, 0.0],
+                        "loudness_raw_db": l_raw.tolist(),
+                        "loudness_db": t["loudness_db"].tolist(),
+                        "balance_target": t["balance_target"].tolist(),
+                        "gains_db": t["gains_db"].tolist(),
+                        "active_mask": t["active_mask"].tolist(),
+                    }
+                )
+                np.save(wf_val_dir / f"va_{idx:02d}.npy", wf)
+                val_rows.append(
+                    {
+                        "id": f"va_{idx}",
+                        "song": f"ArtistB - Val{idx}",
+                        "split": "validation",
+                        "audio_path": f"data/cache/logmel/validation/va_{idx:02d}.npy",
+                        "prompt": "drum lebih maju",
+                        "prompt_template": "v1",
+                        "g0_db": [0.0, 0.0, 0.0, 0.0],
+                        "loudness_raw_db": l_raw.tolist(),
+                        "loudness_db": t["loudness_db"].tolist(),
+                        "balance_target": t["balance_target"].tolist(),
+                        "gains_db": t["gains_db"].tolist(),
+                        "active_mask": t["active_mask"].tolist(),
+                    }
+                )
+
+            tr_json = tmp_dir / "train.json"
+            va_json = tmp_dir / "val.json"
+            tr_json.write_text(json.dumps(train_rows))
+            va_json.write_text(json.dumps(val_rows))
+
+            out_dir = tmp_dir / "gain_cnn"
+            common_kwargs = dict(
+                encoder="cnn_scratch",
+                patience=4,
+                batch_size=2,
+                effective_batch=2,
+                aug_prompt_prob=0.0,
+                dynamic_g0=False,
+                use_amp=False,
+                num_workers=0,
+                waveform_dir=tmp_dir / "wf16k",
+                mel_power_file=tmp_dir / "mel.npz",
+                out_dir=out_dir,
+                train_manifest=tr_json,
+                val_manifest=va_json,
+                skip_test_eval=True,
+                text_branch_override=_MockTextBranch(hidden_dim=32),
+            )
+            # First run 1 epoch and verify clean completion + resume cleanup
+            s1 = train_production_model(epochs=1, **common_kwargs)
+            self.assertEqual(s1["epochs_run"], 1)
+            self.assertTrue((out_dir / "cnn_scratch_indobert_prod_best.pt").is_file())
+            self.assertTrue((out_dir / "hf_assets").is_dir())
+            self.assertFalse((out_dir / "cnn_scratch_indobert_prod_resume.pt").is_file())
+
+            # Calling again with resume=True and same epochs skips immediately
+            s_skip = train_production_model(epochs=1, resume=True, **common_kwargs)
+            self.assertEqual(s_skip["epochs_run"], 1)
+            self.assertEqual(s_skip["best_epoch"], s1["best_epoch"])
+
+            # Simulate an interrupted run at epoch 1 (remove summary, craft resume state) -> resume to epoch 2
+            (out_dir / "production_summary.json").unlink()
+            best_ckpt = torch.load(out_dir / "cnn_scratch_indobert_prod_best.pt", map_location="cpu", weights_only=False)
+            dummy_model = EncoderProbeModel(
+                encoder_name="cnn_scratch",
+                mode="bimodal",
+                config=best_ckpt["config"],
+                load_pretrained_weights=False,
+                text_branch_override=_MockTextBranch(hidden_dim=32),
+            )
+            dummy_model.load_state_dict(best_ckpt["state_dict"], strict=True)
+            dummy_opt = torch.optim.AdamW(dummy_model.build_param_groups(best_ckpt["config"]), weight_decay=0.0)
+            dummy_sched = torch.optim.lr_scheduler.LambdaLR(dummy_opt, lambda _: 1.0)
+            torch.save(
+                {
+                    "encoder": "cnn_scratch",
+                    "epoch": 1,
+                    "model_state_dict": best_ckpt["state_dict"],
+                    "optimizer_state_dict": dummy_opt.state_dict(),
+                    "scheduler_state_dict": dummy_sched.state_dict(),
+                    "scaler_state_dict": None,
+                    "best_val_mae": best_ckpt["validation"]["mae_db"],
+                    "best_epoch": 1,
+                    "best_metrics": best_ckpt["validation"],
+                    "history": s1["history"],
+                    "elapsed_sec": 1.0,
+                    "early_stopped": False,
+                },
+                out_dir / "cnn_scratch_indobert_prod_resume.pt",
+            )
+            s2 = train_production_model(epochs=2, resume=True, **common_kwargs)
+            self.assertEqual(s2["epochs_run"], 2)
+            self.assertEqual([h["epoch"] for h in s2["history"]], [1, 2])
+            self.assertFalse((out_dir / "cnn_scratch_indobert_prod_resume.pt").is_file())
 
 
 if __name__ == "__main__":

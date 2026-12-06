@@ -12,10 +12,10 @@ and supports fast/offline checkpoint instantiation via `load_pretrained_weights=
 
 from __future__ import annotations
 
+import inspect
+import json
 import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -30,6 +30,36 @@ DEFAULT_AST_MODEL: str = "MIT/ast-finetuned-audioset-10-10-0.4593"
 DEFAULT_MERT_MODEL: str = "m-a-p/MERT-v1-95M"
 DEFAULT_TEXT_MODEL: str = "indobenchmark/indobert-base-p1"
 BEATS_URL: str = "https://huggingface.co/lpepino/beats_ckpts/resolve/main/BEATs_iter3_plus_AS2M.pt"
+
+# Default architecture config matching `BEATs_iter3_plus_AS2M.pt` for offline fallback
+# when loading older checkpoints that lack `beats_cfg` or `hf_assets/beats/config.json`.
+DEFAULT_BEATS_CFG: dict[str, Any] = {
+    "input_patch_size": 16,
+    "embed_dim": 512,
+    "conv_bias": False,
+    "encoder_layers": 12,
+    "encoder_embed_dim": 768,
+    "encoder_ffn_embed_dim": 3072,
+    "encoder_attention_heads": 12,
+    "activation_fn": "gelu",
+    "layer_wise_gradient_decay_ratio": 0.6,
+    "layer_norm_first": False,
+    "deep_norm": True,
+    "dropout": 0.0,
+    "attention_dropout": 0.0,
+    "activation_dropout": 0.0,
+    "encoder_layerdrop": 0.05,
+    "dropout_input": 0.0,
+    "conv_pos": 128,
+    "conv_pos_groups": 16,
+    "relative_position_embedding": True,
+    "num_buckets": 320,
+    "max_distance": 800,
+    "gru_rel_pos": True,
+    "finetuned_model": False,
+    "predictor_dropout": 0.0,
+    "predictor_class": 527,
+}
 
 AUX_LAMBDA: dict[str, tuple[float, float]] = {
     "bimodal": (0.1, 0.1),
@@ -120,12 +150,13 @@ class TrainableIndoBertTextBranch(nn.Module):
         from transformers import AutoConfig, AutoModel, AutoTokenizer
 
         source = _resolve_hf_source(model_name, hf_assets_dir, "indobert")
+        is_local = Path(source).is_dir()
         self.model_name = model_name
-        self.tokenizer = AutoTokenizer.from_pretrained(source)
+        self.tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=is_local)
         if load_pretrained_weights:
-            self.model = AutoModel.from_pretrained(source)
+            self.model = AutoModel.from_pretrained(source, local_files_only=is_local)
         else:
-            cfg = AutoConfig.from_pretrained(source)
+            cfg = AutoConfig.from_pretrained(source, local_files_only=is_local)
             self.model = AutoModel.from_config(cfg)
         self.max_length = max_length
         embed_dim = int(self.model.config.hidden_size)
@@ -216,12 +247,13 @@ class ASTEncoder(_HFWaveformEncoder):
         from transformers import ASTConfig, ASTFeatureExtractor, ASTModel
 
         source = _resolve_hf_source(model_name, hf_assets_dir, "ast")
+        is_local = Path(source).is_dir()
         self.model_name = model_name
-        self.extractor = ASTFeatureExtractor.from_pretrained(source)
+        self.extractor = ASTFeatureExtractor.from_pretrained(source, local_files_only=is_local)
         if load_pretrained_weights:
-            self.model = ASTModel.from_pretrained(source)
+            self.model = ASTModel.from_pretrained(source, local_files_only=is_local)
         else:
-            cfg = ASTConfig.from_pretrained(source)
+            cfg = ASTConfig.from_pretrained(source, local_files_only=is_local)
             self.model = ASTModel(cfg)
         self.embed_dim = int(self.model.config.hidden_size)
 
@@ -247,15 +279,20 @@ class MERTEncoder(_HFWaveformEncoder):
         from transformers import AutoConfig, AutoModel, Wav2Vec2FeatureExtractor
 
         source = _resolve_hf_source(model_name, hf_assets_dir, "mert")
+        is_local = Path(source).is_dir()
         self.model_name = model_name
-        cfg = AutoConfig.from_pretrained(source, trust_remote_code=True)
+        cfg = AutoConfig.from_pretrained(source, trust_remote_code=True, local_files_only=is_local)
         if not hasattr(cfg, "conv_pos_batch_norm"):
             cfg.conv_pos_batch_norm = False
         if load_pretrained_weights:
-            self.model = AutoModel.from_pretrained(source, config=cfg, trust_remote_code=True)
+            self.model = AutoModel.from_pretrained(
+                source, config=cfg, trust_remote_code=True, local_files_only=is_local
+            )
         else:
             self.model = AutoModel.from_config(cfg, trust_remote_code=True)
-        self.extractor = Wav2Vec2FeatureExtractor.from_pretrained(source, trust_remote_code=True)
+        self.extractor = Wav2Vec2FeatureExtractor.from_pretrained(
+            source, trust_remote_code=True, local_files_only=is_local
+        )
         self.embed_dim = int(self.model.config.hidden_size)
 
     def _encode_waveform(self, waveforms: torch.Tensor) -> torch.Tensor:
@@ -280,41 +317,51 @@ def download_beats_checkpoint(path: Path | None = None) -> Path:
     return path
 
 
-def ensure_beats(repo_dir: Path) -> Path:
-    beats_repo = Path(repo_dir) / "third_party" / "unilm"
-    beats_pkg = beats_repo / "beats"
-    if not beats_pkg.is_dir():
-        beats_repo.parent.mkdir(parents=True, exist_ok=True)
-        if beats_repo.exists() and not (beats_repo / ".git").exists():
-            shutil.rmtree(beats_repo, ignore_errors=True)
-        if not (beats_repo / ".git").exists():
-            subprocess.run(
-                ["git", "clone", "--depth", "1", "https://github.com/microsoft/unilm.git", str(beats_repo)],
-                check=True,
-            )
-    if str(beats_pkg) not in sys.path:
-        sys.path.insert(0, str(beats_pkg))
+def ensure_beats(repo_dir: Path | None = None) -> Path:
+    """Return the vendored `wadidaw.models.beats` package path (no runtime git clone)."""
+    del repo_dir
     import torchaudio  # noqa: F401
 
-    return beats_pkg
+    return Path(__file__).resolve().parent / "beats"
 
 
 class BEATsEncoder(_HFWaveformEncoder):
-    """BEATs iter3+ audio encoder with FP32-locked preprocessing."""
+    """BEATs iter3+ audio encoder with FP32-locked preprocessing and offline checkpoint loading."""
 
-    def __init__(self, repo_dir: Path | None = None, checkpoint: str | None = None) -> None:
+    def __init__(
+        self,
+        repo_dir: Path | None = None,
+        checkpoint: str | None = None,
+        *,
+        load_pretrained_weights: bool = True,
+        hf_assets_dir: Path | None = None,
+        beats_cfg: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__()
-        try:
-            from beats.BEATs import BEATs, BEATsConfig
-        except Exception:
-            ensure_beats(repo_dir or Path.cwd())
-            from BEATs import BEATs, BEATsConfig
+        del repo_dir
+        from wadidaw.models.beats import BEATs, BEATsConfig
 
-        ckpt = download_beats_checkpoint(Path(checkpoint) if checkpoint else None)
-        payload = torch.load(ckpt, map_location="cpu", weights_only=False)
-        cfg = BEATsConfig(payload["cfg"])
-        self.model = BEATs(cfg)
-        self.model.load_state_dict(payload["model"])
+        if load_pretrained_weights:
+            ckpt = download_beats_checkpoint(Path(checkpoint) if checkpoint else None)
+            payload = torch.load(ckpt, map_location="cpu", weights_only=False)
+            cfg_dict = dict(payload["cfg"])
+            cfg = BEATsConfig(cfg_dict)
+            self.model = BEATs(cfg)
+            self.model.load_state_dict(payload["model"])
+        else:
+            cfg_dict = None
+            if beats_cfg is not None:
+                cfg_dict = dict(beats_cfg)
+            elif hf_assets_dir is not None:
+                local_cfg = Path(hf_assets_dir) / "beats" / "config.json"
+                if local_cfg.is_file():
+                    cfg_dict = json.loads(local_cfg.read_text(encoding="utf-8"))
+            if cfg_dict is None:
+                cfg_dict = dict(DEFAULT_BEATS_CFG)
+            cfg = BEATsConfig(cfg_dict)
+            self.model = BEATs(cfg)
+
+        self.beats_cfg: dict[str, Any] = dict(cfg_dict)
         self.embed_dim = int(cfg.encoder_embed_dim)
 
         _orig_preprocess = self.model.preprocess
@@ -338,6 +385,7 @@ def build_encoder(
     *,
     load_pretrained_weights: bool = True,
     hf_assets_dir: Path | None = None,
+    beats_cfg: Mapping[str, Any] | None = None,
 ) -> nn.Module:
     if name == "cnn_scratch":
         return ScratchWaveformEncoder()
@@ -352,7 +400,12 @@ def build_encoder(
             hf_assets_dir=hf_assets_dir,
         )
     if name == "beats":
-        return BEATsEncoder(repo_dir=repo_dir)
+        return BEATsEncoder(
+            repo_dir=repo_dir,
+            load_pretrained_weights=load_pretrained_weights,
+            hf_assets_dir=hf_assets_dir,
+            beats_cfg=beats_cfg,
+        )
     raise ValueError(f"Unknown audio encoder: {name!r}")
 
 
@@ -388,7 +441,10 @@ class EncoderProbeModel(nn.Module):
                 repo_dir=repo_dir,
                 load_pretrained_weights=load_pretrained_weights,
                 hf_assets_dir=hf_assets_dir,
+                beats_cfg=merged_cfg.get("beats_cfg"),
             )
+            if isinstance(self.encoder, BEATsEncoder):
+                self.config["beats_cfg"] = dict(self.encoder.beats_cfg)
             self.enc_proj = nn.Linear(self.encoder.embed_dim, d)
             self.stem_embedding = nn.Parameter(torch.zeros(1, 4, 1, d))
             self.level_mlp = nn.Sequential(nn.Linear(N_LEVEL_FEATS, d), nn.GELU(), nn.Linear(d, d))
@@ -495,8 +551,40 @@ class EncoderProbeModel(nn.Module):
         return groups
 
 
+def _export_remote_code_files(enc_dir: Path, objects: Sequence[Any]) -> None:
+    """Copy custom HF remote-code `.py` files and strip repo prefixes from `auto_map`."""
+    copied_names: set[str] = set()
+    for obj in objects:
+        try:
+            src = Path(inspect.getfile(type(obj)))
+        except (TypeError, OSError):
+            continue
+        if src.is_file() and src.suffix == ".py" and src.name not in copied_names:
+            dst = enc_dir / src.name
+            if src.resolve() != dst.resolve():
+                shutil.copy2(src, dst)
+            copied_names.add(src.name)
+
+    cfg_path = enc_dir / "config.json"
+    if cfg_path.is_file():
+        cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        auto_map = cfg_data.get("auto_map")
+        if isinstance(auto_map, dict):
+            normalized = {}
+            changed = False
+            for k, v in auto_map.items():
+                if isinstance(v, str) and "--" in v:
+                    normalized[k] = v.split("--", 1)[1]
+                    changed = True
+                else:
+                    normalized[k] = v
+            if changed:
+                cfg_data["auto_map"] = normalized
+                cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def export_hf_assets(model: EncoderProbeModel, target_dir: Path | str) -> Path:
-    """Save lightweight HF config, feature extractor, and tokenizer files for offline loading."""
+    """Save lightweight config, remote modeling code, feature extractor, and tokenizer files for offline loading."""
     out = Path(target_dir)
     out.mkdir(parents=True, exist_ok=True)
     if model.encoder is not None and isinstance(model.encoder, (ASTEncoder, MERTEncoder)):
@@ -505,6 +593,15 @@ def export_hf_assets(model: EncoderProbeModel, target_dir: Path | str) -> Path:
         enc_dir.mkdir(parents=True, exist_ok=True)
         model.encoder.model.config.save_pretrained(enc_dir)
         model.encoder.extractor.save_pretrained(enc_dir)
+        if isinstance(model.encoder, MERTEncoder):
+            _export_remote_code_files(enc_dir, (model.encoder.model.config, model.encoder.model))
+    elif model.encoder is not None and isinstance(model.encoder, BEATsEncoder):
+        beats_dir = out / "beats"
+        beats_dir.mkdir(parents=True, exist_ok=True)
+        (beats_dir / "config.json").write_text(
+            json.dumps(model.encoder.beats_cfg, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
     if model.text_branch is not None and isinstance(model.text_branch, TrainableIndoBertTextBranch):
         txt_dir = out / "indobert"
         txt_dir.mkdir(parents=True, exist_ok=True)

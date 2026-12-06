@@ -69,6 +69,9 @@ function formatAnalysisMode(mode: string): string {
 
 function formatModelShort(modelUsed: string): string {
   const lower = modelUsed.toLowerCase();
+  if (lower.includes("cnn_scratch") || lower.includes("scratch")) return "CNN Scratch";
+  if (lower.includes("beats")) return "BEATs";
+  if (lower.includes("mert")) return "MERT";
   if (lower.includes("ast")) return "AST";
   if (lower.includes("panns")) return "PANNs";
   if (lower.includes("yamnet")) return "YAMNet";
