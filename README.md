@@ -13,7 +13,6 @@
   <img src="https://img.shields.io/badge/Python-3.12-3776ab?style=flat&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/PyTorch-2.14%20CPU-ee4c2c?style=flat&logo=pytorch&logoColor=white" alt="PyTorch 2.14 CPU" />
   <img src="https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%2019-009688?style=flat" alt="FastAPI and React 19" />
-  <img src="https://img.shields.io/badge/Inference-100%25%20Offline-0f172a?style=flat" alt="100% Offline Inference" />
 </p>
 
 <p>
@@ -30,6 +29,10 @@
   <a href="#configuration">Configuration</a> ·
   <a href="#api-overview">API</a> ·
   <a href="#deployment">Deployment</a>
+</p>
+
+<p>
+  <strong>English</strong> · <a href="README.id.md">Bahasa Indonesia</a>
 </p>
 
 </div>
@@ -51,22 +54,24 @@ WadiDAW Studio is a full-stack multimodal mixing workstation trained on **MUSDB1
 
 ```mermaid
 flowchart LR
-    Client["React 19 + Vite SPA<br/>(Studio, Library, Explore)"] -->|HTTPS| Proxy["Caddy<br/>Auto-TLS Reverse Proxy"]
-    Proxy -->|127.0.0.1:8000| API["FastAPI Backend<br/>GZip + Concurrency Semaphore"]
+    Client["React 19 + Vite SPA<br/>(Studio, Library, Explore)"] -->|"HTTPS"| Proxy["Caddy<br/>Auto-TLS Reverse Proxy"]
+    Proxy -->|"127.0.0.1:8000"| API["FastAPI Backend<br/>GZip + Concurrency Semaphore"]
     API --> DB[("SQLite (WAL)<br/>Users, Library, Feed")]
     API --> Split["HTDemucs 4-Stem<br/>Async Separation Queue"]
     Split --> Mix["Multimodal Mixing Engine<br/>Gain (4 Encoders) · 3-Band EQ · Pan/Width"]
     Mix --> DSP["44.1 kHz Stereo Renderer<br/>+ -1.0 dBFS Headroom Limiter"]
-    DSP -->|WAV / MP3 Preview| Client
+    DSP -->|"WAV / MP3 Preview"| Client
 ```
 
 ### Structured Two-Branch Gain Formulation
 
 All production gain staging models use the **Structured Two-Branch (M3)** head over 16 kHz mono 8-second stem excerpts (`waveform16k`) combined with explicit 7-dimensional level descriptors (RMS, 3-band spectral energy, peak, crest factor, and activity flag):
 
-$$L_{\text{ref}} = \frac{1}{|A|} \sum_{i \in A} L_i, \qquad \hat{g}_i = \operatorname{clip}\!\left(\hat{L}_{\text{ref}} + \hat{r}_i - \hat{L}_i,\; -18,\; 12\right)\ \text{dB}$$
+$$
+L_{\text{ref}} = \frac{1}{|A|} \sum_{i \in A} L_i, \qquad \hat{g}_i = \text{clip}\left(\hat{L}_{\text{ref}} + \hat{r}_i - \hat{L}_i,\, -18,\, 12\right)\text{ dB}
+$$
 
-Here $A = \{i \mid L_i > -45\ \text{dBFS}\}$ masks silent stems to `0 dB`, the audio branch estimates per-stem loudness $\hat{L}_i$, and the fine-tuned IndoBERT text branch predicts zero-sum target balance offsets $\hat{r}_i$ ($\sum_{i \in A} \hat{r}_i = 0$). Final mix rendering applies the predicted gains to the original **44.1 kHz stereo** stems via [`wadidaw/stereo_mixer.py`](wadidaw/stereo_mixer.py).
+Here $A = \{i \mid L_i > -45\text{ dBFS}\}$ masks silent stems to `0 dB`, the audio branch estimates per-stem loudness $\hat{L}_i$, and the fine-tuned IndoBERT text branch predicts zero-sum target balance offsets $\hat{r}_i$ ($\sum_{i \in A} \hat{r}_i = 0$). Final mix rendering applies the predicted gains to the original **44.1 kHz stereo** stems via [`wadidaw/stereo_mixer.py`](wadidaw/stereo_mixer.py).
 
 ## Benchmarks
 

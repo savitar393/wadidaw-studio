@@ -85,6 +85,8 @@ jobs:
           VM_SSH_KNOWN_HOSTS: ${{ secrets.AZURE_VM_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          VM_HOST="$(printf '%s' "${VM_HOST:-}" | tr -d '\r' | xargs)"
+          VM_USER="$(printf '%s' "${VM_USER:-azureuser}" | tr -d '\r' | xargs)"
           : "${VM_HOST:?Set AZURE_VM_HOST variable}"
           : "${VM_SSH_KEY:?Set AZURE_VM_SSH_KEY secret}"
           [[ "$GHCR_ACTOR" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::Invalid GHCR_ACTOR"; exit 1; }
@@ -93,18 +95,29 @@ jobs:
           chmod 700 "$HOME/.ssh"
           key_file="$HOME/.ssh/deploy_key"
           trap 'rm -f "$key_file" "$HOME/.ssh/known_hosts"' EXIT
-          printf '%s\n' "$VM_SSH_KEY" > "$key_file"
+          printf '%s\n' "$VM_SSH_KEY" | tr -d '\r' > "$key_file"
           chmod 600 "$key_file"
+
+          if ! pub_key="$(ssh-keygen -y -f "$key_file" 2>&1)"; then
+            echo "::error::AZURE_VM_SSH_KEY is not a valid passphrase-less OpenSSH private key ($pub_key). Paste the private key (~/.ssh/id_rsa_wadidaw_azure), not the .pub file."
+            exit 1
+          fi
+          echo "Using deploy key: $(printf '%s\n' "$pub_key" | ssh-keygen -lf -)"
 
           SSH_OPTS=(
             -i "$key_file"
             -o BatchMode=yes
+            -o IdentitiesOnly=yes
             -o ConnectTimeout=15
             -o ServerAliveInterval=15
           )
           if [ -n "${VM_SSH_KNOWN_HOSTS:-}" ]; then
-            printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+            printf '%s\n' "$VM_SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
             chmod 600 "$HOME/.ssh/known_hosts"
+            if ! ssh-keygen -F "$VM_HOST" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1; then
+              echo "::error::AZURE_VM_SSH_KNOWN_HOSTS has no host entry for $VM_HOST. Run: ssh-keyscan -t ed25519,rsa $VM_HOST"
+              exit 1
+            fi
             SSH_OPTS+=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
           else
             SSH_OPTS+=(-o StrictHostKeyChecking=accept-new)
