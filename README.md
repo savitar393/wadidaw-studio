@@ -1,266 +1,274 @@
-# WadiDAW Studio — Text-Guided Automatic Gain Staging
+<div align="center">
 
-Sistem pencampuran musik (*gain staging* 4 stem) berbasis instruksi teks Bahasa Indonesia menggunakan pendekatan **Supervised Multimodal Regression** pada dataset **MUSDB18-HQ**.
+<img src="frontend/src/assets/logo.png" alt="WadiDAW Studio" width="96" />
 
-## Training empat encoder dengan seluruh prompt
+<h1>WadiDAW Studio</h1>
 
-Buka [notebook eksperimen](notebooks/1_audio_encoder_experiment_unified.ipynb) di Kaggle atau Colab dengan GPU. Di Kaggle, aktifkan Internet dan tambahkan `deathstrawberry/waveform16k` sebagai Input. Di Colab, gunakan Drive untuk menyimpan hasil antar-sesi.
+<p><strong>Text-guided multimodal audio mixing for 4-stem music production.</strong></p>
+<p>Stem separation, automatic gain staging, 3-band EQ, stereo panning, and 44.1 kHz studio rendering controlled by Indonesian natural-language prompts.</p>
 
-Notebook menggabungkan seluruh pasangan audio–prompt dalam split asal. Cell 3 membangun manifest di `data/cache/prompts_full/` dan mencetak jumlahnya.
+<p>
+  <a href="https://www.rafah-dev.com"><img src="https://img.shields.io/badge/Live-rafah--dev.com-1348d8?style=flat&logo=googlechrome&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://github.com/savitar393/wadidaw-studio/actions/workflows/studio.yml"><img src="https://github.com/savitar393/wadidaw-studio/actions/workflows/studio.yml/badge.svg" alt="CI/CD" /></a>
+  <img src="https://img.shields.io/badge/Python-3.12-3776ab?style=flat&logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/PyTorch-2.14%20CPU-ee4c2c?style=flat&logo=pytorch&logoColor=white" alt="PyTorch 2.14 CPU" />
+  <img src="https://img.shields.io/badge/Stack-FastAPI%20%2B%20React%2019-009688?style=flat" alt="FastAPI and React 19" />
+  <img src="https://img.shields.io/badge/Inference-100%25%20Offline-0f172a?style=flat" alt="100% Offline Inference" />
+</p>
 
-| Split | Prompt unik | Pasangan audio–prompt |
-|---|---:|---:|
-| Train | 668 | 6.400 |
-| Validasi | 251 | 1.600 |
-| Test sintetis | 349 | 4.000 |
+<p>
+  <a href="https://www.rafah-dev.com">www.rafah-dev.com</a> ·
+  <a href="docs/how_to_deploy.md">Deployment Guide</a> ·
+  <a href="notebooks/0_gain_staging_experiments_unified.ipynb">Reproducible Experiments</a>
+</p>
 
-Totalnya 1.268 prompt unik. Evaluasi final juga memakai 200 sampel `test_human` terpisah. Kedua kumpulan prompt memakai cuplikan audio yang sama. Pada train, masing-masing menyumbang 3.200 pasangan per epoch.
+<p>
+  <a href="#features">Features</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#api-overview">API</a> ·
+  <a href="#deployment">Deployment</a>
+</p>
 
-1. Di **Cell 1**, pilih `MEMBER` sesuai encoder. Gunakan `1` untuk CNN scratch dan tugas tambahan IndoBERT text-only, `2` untuk AST, `3` untuk MERT, atau `4` untuk BEATs.
-2. Pilih `PHASE = "phase1"` dan **Run All** untuk baseline dan tuning audio. Setelah selesai, gunakan member yang sama dan ulangi **Run All** dengan `"phase2"` untuk tuning teks, lalu `"phase3"` untuk training final dan evaluasi dengan seed 42, 123, dan 2026. Keempat member dapat bekerja paralel.
-3. Hasil setiap sesi ada di `outputs/experiments_full/m<MEMBER>_<PHASE>/`. Contohnya, hasil tuning MERT ada di `m3_phase2/stages/`, metrik final di `m3_phase3/test_ablation/`, dan bobot di `m3_phase3/checkpoints/bimodal_final_mert_seed42.pt`.
-4. Pada checkout lokal yang sama atau Drive bersama, fase berikutnya menemukan hasil sebelumnya secara otomatis. Untuk sesi Kaggle baru, pasang ZIP ringan fase sebelumnya sebagai Input, misalnya `experiments_full_m3_phase1.zip`. Jika melanjutkan Phase 3 di VM baru, pasang ZIP hasil dan ZIP checkpoint dari sesi Phase 3 yang tersimpan. Gunakan `FORCE_RERUN = False` agar run yang sudah selesai dapat dipakai kembali.
-5. Untuk laporan tim, kumpulkan ZIP ringan dari ketiga fase keempat member. Pasang sebagai Input, atau ekstrak ke `outputs/experiments_full/` di checkout lokal. Jalankan `PHASE = "report_only"` sekali. Buka `outputs/experiments_full/summary/reports/table4_final_test_ablation.csv` untuk metrik test lintas encoder.
-
-Di Kaggle, folder repo berada di `/kaggle/working/wadidaw-studio/` dan ZIP unduhan di `/kaggle/working/`. Di Colab, salinan permanen per fase berada di `MyDrive/ml_dabd_nlp/ml/2.Dokumentasi/experiments_full/` jika pengaturan Drive menggunakan nilai bawaan.
+</div>
 
 ---
 
-## Stage 3A · Panning dan stereo width
+WadiDAW Studio is a full-stack multimodal mixing workstation trained on **MUSDB18-HQ**. Given four stereo stems (`vocals`, `drums`, `bass`, `other`) or a single full-mix track, it predicts stem-level gain, 3-band EQ, and stereo pan/width parameters directly from Indonesian instructions (for example, `"vokal paling menonjol, bass agak mundur, drum seimbang"`), then renders sample-locked 44.1 kHz stereo audio with headroom protection.
 
-Siapkan paket Colab dari root proyek dengan environment Python aktif. Builder membaca empat stem asli MUSDB18-HQ dan timestamp manifest Gain/EQ.
+## Features
 
-```bash
-python -m scripts.build_stereo_cache --zip-out data/cache/waveform16k_stereo.zip
-python -m scripts.package_pan_colab
-python -m unittest scripts.test_pan_stage3 -v
+- **4-Stem Source Separation:** Splits full stereo songs into `vocals`, `drums`, `bass`, and `other` stems asynchronously using Meta's pretrained HTDemucs (`955717e8`).
+- **Switchable Gain Staging Encoders:** Supports four fine-tuned multimodal models (`CNN Scratch`, `MERT`, `AST`, and `BEATs`, each paired with fine-tuned `indobenchmark/indobert-base-p1`) plus a deterministic DSP rule parser.
+- **3-Band EQ & Stereo Spatial Controls:** Includes text-guided 3-band EQ (`Spectral CNN`, `CLAP HTSAT`, or DSP rule) with spectral guardrails and stereo pan/width prediction (`Stereo-CNN` or spatial DSP rule) with neutral-prompt protection.
+- **Interactive 44.1 kHz Studio Console:** Offers instant manual fader override and re-rendering (`POST /api/mix/{mix_id}/rerender`), sample-locked A/B Original vs. AI Mix auditioning, live frequency spectrum playback, and `-1.0 dBFS` headroom limiting.
+- **100% Offline Production Runtime:** All production models load from local `hf_assets/` and vendored BEATs modules (`wadidaw/models/beats/`) with `HF_HUB_OFFLINE=1` and zero runtime downloads.
+- **Multi-User Web Platform:** React 19 + TypeScript + Tailwind CSS v4 frontend backed by FastAPI and SQLite (WAL mode) with JWT auth, RBAC, mix history library, Explore feed, likes/saves, and creator profiles.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["React 19 + Vite SPA<br/>(Studio, Library, Explore)"] -->|HTTPS| Proxy["Caddy<br/>Auto-TLS Reverse Proxy"]
+    Proxy -->|127.0.0.1:8000| API["FastAPI Backend<br/>GZip + Concurrency Semaphore"]
+    API --> DB[("SQLite (WAL)<br/>Users, Library, Feed")]
+    API --> Split["HTDemucs 4-Stem<br/>Async Separation Queue"]
+    Split --> Mix["Multimodal Mixing Engine<br/>Gain (4 Encoders) · 3-Band EQ · Pan/Width"]
+    Mix --> DSP["44.1 kHz Stereo Renderer<br/>+ -1.0 dBFS Headroom Limiter"]
+    DSP -->|WAV / MP3 Preview| Client
 ```
 
-Salin `waveform16k_stereo.zip` dan `stage3a_source.zip` dari `data/cache/` ke `MyDrive/wadidaw-pan/`. Jalankan [notebook panning](notebooks/4_train_panning.ipynb) di Colab L4. Notebook memeriksa cache dan kemampuan model mempelajari 32 contoh tetap, membandingkan dua encoder pada validation, mengulang encoder terpilih dengan dua seed tambahan, lalu mengekspor checkpoint dan metrik. Hasil training lokal tersimpan di `outputs/pan/<encoder>/seed_<seed>/`.
+### Structured Two-Branch Gain Formulation
 
-Bank `test_curated_pan` berisi 1.500 instruksi berbahasa Indonesia untuk 47 lagu dari artis di luar train dan validation. Kedua mode dievaluasi dengan audio dan instruksi yang sama. Pada Auto-Balance, metrik kebocoran netral membandingkan kontrol dari instruksi gain/EQ dengan kontrol dari prompt kosong pada audio yang sama.
+All production gain staging models use the **Structured Two-Branch (M3)** head over 16 kHz mono 8-second stem excerpts (`waveform16k`) combined with explicit 7-dimensional level descriptors (RMS, 3-band spectral energy, peak, crest factor, and activity flag):
 
-## Ringkasan Arsitektur
+$$L_{\text{ref}} = \frac{1}{|A|} \sum_{i \in A} L_i, \qquad \hat{g}_i = \operatorname{clip}\!\left(\hat{L}_{\text{ref}} + \hat{r}_i - \hat{L}_i,\; -18,\; 12\right)\ \text{dB}$$
 
-- **Input:** 4 stem audio (`vocals.wav`, `drums.wav`, `bass.wav`, `other.wav`) + prompt teks Bahasa Indonesia (contoh: `"vokal paling menonjol, bass agak mundur, drum seimbang"`).
-- **Representasi Audio:** Log-Mel Spectrogram `(4, 64, 800)` pada 16 kHz mono (durasi excerpt 8 detik) dengan skala dBFS global yang mempertahankan informasi *loudness* absolut tiap stem.
-- **Label Multimodal:**
-  - $L_{\text{ref}} = \text{mean}(L_{\text{active}})$
-  - $g_i^* = \text{clip}(L_{\text{ref}} + r_i - L_i, -18, 12)\text{ dB}$ (dengan *silence gating* `> -45 dBFS` sehingga stem hening di-mask `0 dB`).
-- **Model yang Dibandingkan (`wadidaw/models/`):**
-  - **M1 (`LateFusionScratchModel`):** Shared-Stem CNN (scratch) + Text Encoder $\rightarrow$ Concat + MLP $\rightarrow g^*$ (beserta ablasi `m1_audio_only` dan `m1_text_only`).
-  - **M2 (`LateFusionPretrainedModel`):** YAMNet (frozen, AudioSet, 1024-d frame embeddings pooled mean+max) + MiniLM (frozen) $\rightarrow$ Concat + MLP $\rightarrow g^*$. Backend `panns` (PANNs CNN14) dan `cnn14` lama tetap tersedia.
-  - **M3 (`StructuredTwoBranchModel` — Model Utama):** Audio CNN $\rightarrow \hat{L}$ (4), Text MLP $\rightarrow \hat{r}$ (4, $\sum \hat{r}_i = 0$), digabung secara analitik $\hat{g}_i = \hat{L}\_{\text{ref}} + \hat{r}_i - \hat{L}_i$ dengan *multi-task auxiliary loss*.
-  - **M4 (`CrossAttentionGainModel`):** Token klausa teks sebagai *Queries* dan token spasi-waktu stem audio sebagai *Keys/Values* melalui *Multi-Head Cross-Attention*.
-  - **M5 (`FiLMConditionedModel`):** *Feature-wise Linear Modulation* ($\gamma \cdot F + \beta$) dari embedding teks terhadap peta fitur CNN.
-- **Rendering Akhir:** Menggunakan stem asli **44.1 kHz stereo** melalui [`render_stereo`](wadidaw/stereo_mixer.py).
+Here $A = \{i \mid L_i > -45\ \text{dBFS}\}$ masks silent stems to `0 dB`, the audio branch estimates per-stem loudness $\hat{L}_i$, and the fine-tuned IndoBERT text branch predicts zero-sum target balance offsets $\hat{r}_i$ ($\sum_{i \in A} \hat{r}_i = 0$). Final mix rendering applies the predicted gains to the original **44.1 kHz stereo** stems via [`wadidaw/stereo_mixer.py`](wadidaw/stereo_mixer.py).
 
----
+## Benchmarks
 
-## Struktur Direktori
+All models are evaluated on **MUSDB18-HQ** with strict song-disjoint and prompt-disjoint splits (`80` train / `20` validation / `50` test songs; `668` train / `251` validation / `349` synthetic test / `200` curated human test prompts).
 
-```text
-wadidaw-studio/
-├── frontend/                        # Aplikasi web React + TypeScript + Vite (Studio UI)
-├── configs/
-│   ├── m1.yaml                      # Konfigurasi M1 + ablasi
-│   ├── m2.yaml                      # Konfigurasi M2
-│   ├── m3.yaml                      # Konfigurasi M3 (Model Utama)
-│   └── m4.yaml                      # Konfigurasi M4
-├── data/
-│   ├── raw/musdb18hq/               # Dataset MUSDB18-HQ (100 train, 50 test)
-│   ├── splits/musdb18hq_v1.json     # Split 80 train / 20 val / 50 test (artist-disjoint)
-│   ├── prompts/                     # Bank prompt & manifest sampel multimodal
-│   └── cache/logmel/                # Cache log-mel (4, 64, 800) dalam float16 (.npy)
-├── docs/
-│   └── how_to_deploy.md             # Panduan deployment lokal React + FastAPI
-├── notebooks/
-│   ├── 1_audio_encoder_experiment_unified.ipynb
-│   └── 2_retrain_production_ast.ipynb
-├── outputs/
-│   ├── experiments_full/            # Hasil eksperimen 4 encoder + summary/
-│   ├── production/                  # Checkpoint & evaluasi retrain produksi (>5 epoch)
-│   ├── checkpoints/                 # Bobot model lama (*_best.pt)
-│   ├── training/                    # Log kurva training (.csv) dan detail evaluasi (.json)
-│   ├── m1_results.csv               # Tabel hasil baseline & ablasi M1
-│   └── main_results.csv             # Tabel hasil perbandingan utama (mean ± std)
-├── scripts/
-│   ├── aggregate_experiments_full.py# Agregasi lokal outputs/experiments_full/summary/
-│   ├── train_production_ast.py      # Retrain produksi AST + IndoBERT (>5 epoch)
-│   ├── eval_production_model.py     # Error analysis & audit clipping EncoderProbeModel
-│   ├── create_song_splits.py        # Generator split manifest & bank prompt
-│   ├── build_dataset.py             # Ekstraktor cache log-mel & sampel multimodal
-│   ├── build_panns_cache.py         # Cache fitur frozen PANNs CNN14 untuk M2 (opsional)
-│   ├── build_yamnet_cache.py        # Cache fitur frozen YAMNet untuk M2
-│   ├── train_models.py              # Script training & evaluasi M1–M5 + baseline
-│   ├── error_analysis.py            # Analisis error per stem/prompt/lagu (M2)
-│   ├── eval_clipping.py             # Evaluasi peak & clipping audio (M2)
-│   ├── merge_main_results.py        # Merge baris model ke outputs/main_results.csv
-│   ├── compare_m1.py                # Pembanding/papan peringkat run M1 (pairwise & --runs)
-│   ├── test_data_pipeline.py        # Unit test pipeline data & prompt
-│   ├── test_models_and_training.py  # Unit test model, loss, & training
-│   ├── test_production_stack.py     # Unit test EncoderProbeModel, augmentasi, & FastAPI
-│   └── test_stereo_mixer.py         # Unit test DSP stereo renderer
-├── wadidaw/
-│   ├── api/                         # Backend REST API FastAPI
-│   ├── app/                         # Pipeline inferensi multimodal & safety limiter
-│   ├── data/                        # Modul MUSDB18-HQ, fitur, prompt, augmentasi
-│   ├── models/                      # EncoderProbeModel (AST+IndoBERT) & model M1–M5
-│   ├── training/                    # Trainer & evaluator (parameter, spektral, teks)
-│   └── stereo_mixer.py              # Differentiable W3C stereo renderer
-└── requirements.txt
+### Production Gain Staging (`production_retrain_v1`, 12 Epochs, Seed 42)
+
+Trained with leak-free compositional prompt augmentation (`HoldoutGuard`, `aug_prompt_prob=0.35`) and per-epoch dynamic `g0_db` resampling.
+
+| Model | Role | Val MAE (dB) | Test Human MAE (dB) | Human Adherence | Test Synth MAE (dB) | Synth Adherence | CPU Latency (8s) |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **MERT + IndoBERT** | Best Test Accuracy | 0.3640 | **0.2439** | 93.0% | **0.3836** | **89.65%** | ~2.9 s |
+| **CNN Scratch + IndoBERT** | Production Default | **0.3399** | 0.2888 | 93.0% | 0.4183 | 86.90% | **~0.3 s** |
+| **AST + IndoBERT** | Pretrained Spectrogram | 0.3873 | 0.3020 | 90.5% | 0.4433 | 86.35% | ~7.2 s |
+| **BEATs + IndoBERT** | Pretrained Audio Token | 0.5011 | 0.3617 | **95.0%** | 0.4382 | 88.88% | ~3.2 s |
+
+<details>
+<summary><strong>5-Epoch Encoder Selection &amp; Modality Ablation (3 Seeds: 42, 123, 2026)</strong></summary>
+
+Under the strict 5-epoch OFAT selection protocol (`experiments_full_ofat_ep5_3d7e718839d417d8`), **AST + IndoBERT** achieved the lowest Stage 4 validation MAE (`0.6669 dB` vs. `0.7652 dB` for `cnn_scratch`). Disabling either modality at inference time degrades MAE sharply, confirming bimodal dependence:
+
+| Variant | Encoder | Seeds | Test Human MAE (dB) | Test Synth MAE (dB) | Human Adherence |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| Unimodal Audio (Stage 1 Best) | `cnn_scratch` | 3 | 2.1185 ± 0.0160 | 2.2183 ± 0.0073 | 5.17% |
+| Unimodal Text (Stage 2 Best) | `none` | 3 | 3.5498 ± 0.0485 | 3.5435 ± 0.0788 | 3.17% |
+| Bimodal Baseline (Default Params) | `ast` | 3 | 2.1415 ± 0.0441 | 2.2119 ± 0.0141 | 6.83% |
+| **Bimodal Final (Stage 4 Winner)** | **`ast`** | **3** | **1.2932 ± 0.2528** | **0.8626 ± 0.1886** | **44.50%** |
+| Inference Removal (No Audio Branch) | `ast` | 3 | 3.3804 ± 0.1051 | 3.3379 ± 0.0754 | 1.83% |
+| Inference Removal (No Text Branch) | `ast` | 3 | 2.1944 ± 0.0007 | 2.2784 ± 0.0003 | 5.17% |
+
+</details>
+
+### Auxiliary Modules (3-Band EQ, Stereo Panning, & Stem Separation)
+
+| Task | Model | Evaluation Split | Key Metrics | Production Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **3-Band EQ v2** | `Spectral CNN + IndoBERT` | `test_human_eq` (160) / `test_synth_eq` (4,000) | MAE **0.2148 dB** (98.1% dir acc) / **0.4032 dB** | Available (`default` neural) |
+| **3-Band EQ v2** | `CLAP HTSAT + IndoBERT` | `test_human_eq` (160) / `test_synth_eq` (4,000) | MAE 0.2178 dB (97.9% dir acc) / 0.4459 dB | Available |
+| **Panning & Width v2.1** | `Stereo-CNN + IndoBERT` | `test_curated_pan` (1,500, Auto-Balance) | Pan MAE 0.0308, Width MAE 0.0537, Dir Acc 91.3% | Available (`dsp` default per gate) |
+| **Stem Separation** | `HTDemucs` (`955717e8`) | MUSDB18-HQ Test (50 tracks, BSSEval v4) | Mean SDR **8.793 dB** (Vocals 8.93, Drums 10.05, Bass 9.77, Other 6.42) | Active (`pretrained` retained) |
+
+## Quickstart
+
+### Prerequisites
+
+- **Docker:** Engine 24+ (for single-command production container run), or
+- **Local Development:** Python `3.12`, Node.js `20+` (`npm`), and `libsndfile1` (Linux/WSL).
+- **Model Checkpoints (`.pt`):** Excluded from Git via `.gitignore` (see [`.gitignore`](.gitignore)). Without local `.pt` files under `outputs/production/`, the server starts cleanly using the deterministic DSP rule parser.
+
+### Run with Docker
+
+```bash
+docker build -t wadidaw-studio:local .
+
+docker run -d \
+  --name wadidaw-studio \
+  --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -e WADIDAW_AUTH_SECRET="$(openssl rand -hex 32)" \
+  -v "$(pwd)/data/cache:/app/data/cache" \
+  -v "$(pwd)/outputs/production:/app/outputs/production:ro" \
+  wadidaw-studio:local
 ```
 
----
+Verify the container is healthy:
 
-## Cara Menjalankan
-
-### 1. Persiapan Environment
 ```bash
+curl -fsS http://127.0.0.1:8000/api/health
+```
+
+Open `http://127.0.0.1:8000` in your browser.
+
+### Local Development (Linux / WSL)
+
+```bash
+# 1. Backend environment (FastAPI)
 python3.12 -m venv .venv
 source .venv/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1 torchaudio==2.11.0
 pip install -r requirements.txt
+
+uvicorn wadidaw.api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### 2. Membuat Split Manifest & Cache Dataset MUSDB18-HQ
+In a second terminal:
+
+```bash
+# 2. Frontend dev server (React 19 + Vite)
+cd frontend
+npm ci
+npm run dev
+```
+
+Frontend runs at `http://127.0.0.1:5173` and proxies `/api/*` to the FastAPI backend on port `8000`.
+
+### Testing & Verification
+
+```bash
+# Backend unit and integration test suite (75 tests, 100% offline)
+HF_HUB_OFFLINE=1 .venv/bin/python -m unittest discover -s scripts -p "test_*.py" -v
+
+# Frontend TypeScript typecheck and production bundle
+cd frontend && npm run build
+```
+
+## Configuration
+
+Runtime behavior is controlled through environment variables:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `WADIDAW_AUTH_SECRET` | Auto-generated file | HMAC secret key for JWT authentication tokens (set an explicit 64-hex secret in production). |
+| `WADIDAW_CORS_ORIGINS` | Localhost dev origins | Comma-separated list of additional allowed browser origins (for example, `https://www.rafah-dev.com,https://rafah-dev.com`). |
+| `WADIDAW_GAIN_MODEL_CACHE_SIZE` | `2` (`1` in Dockerfile) | Max gain encoders kept warm in RAM (`1` for 4 GB RAM VMs; `4` for 16 GB RAM VMs). |
+| `WADIDAW_MAX_CONCURRENT_MIX` | `2` | Maximum simultaneous `/api/mix` inference jobs protected by an `asyncio.Semaphore`. |
+| `OMP_NUM_THREADS` | `2` (Dockerfile) | PyTorch CPU thread count (match to VM vCPU count, such as `2` or `4`). |
+| `HF_HUB_OFFLINE` | `1` (Dockerfile) | Disables remote Hugging Face Hub lookups so inference relies strictly on local `hf_assets/`. |
+
+## API Overview
+
+Interactive OpenAPI documentation is available at `/docs` when running locally.
+
+| Group | Endpoints |
+| :--- | :--- |
+| **Health & Models** | `GET /api/health`, `GET /api/models`, `GET /api/eq-models`, `GET /api/pan-models`, `GET /api/presets` |
+| **Stem Separation** | `POST /api/separations` (`202 Accepted`), `GET /api/separations/{id}`, `GET /api/separations/{id}/stems/{stem}` |
+| **Mixing & Audio** | `POST /api/mix`, `POST /api/mix/{id}/rerender`, `GET /api/mix/{id}/audio`, `PUT /api/feedback` |
+| **Library & Explore** | `GET/DELETE /api/library`, `POST /api/library/from-mix/{id}`, `GET/POST /api/explore/posts`, `PUT /api/explore/posts/{id}/like` |
+| **Auth, Profile & Admin** | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `PATCH /api/profile/me`, `GET /api/admin/overview` |
+
+## Reproducible Experiments
+
+Every training and evaluation stage is scripted and reproducible across Local, Google Colab, and Kaggle GPU environments.
+
+| Notebook / Script | Scope |
+| :--- | :--- |
+| [`notebooks/0_gain_staging_experiments_unified.ipynb`](notebooks/0_gain_staging_experiments_unified.ipynb) | **Unified Dual-Mode Notebook:** audit anti-leakage, offline checkpoint parity, Gain Selection (5 epoch, 4 encoders) + Production Gain Retrain (12 epoch), Tables 1 to 6, and 6 figures (`verify_and_report` + `reproduce_training` + `SMOKE_TEST`). |
+| [`notebooks/1_audio_encoder_experiment_unified.ipynb`](notebooks/1_audio_encoder_experiment_unified.ipynb) | 4-member parallel OFAT selection & 3-seed test ablation (Kaggle T4 x2 / Colab). |
+| [`notebooks/2_retrain_production_ast.ipynb`](notebooks/2_retrain_production_ast.ipynb) | Multi-encoder production launcher calling [`scripts/train_production_ast.py`](scripts/train_production_ast.py) and [`scripts/eval_production_model.py`](scripts/eval_production_model.py). |
+| [`notebooks/3_train_eq_3band.ipynb`](notebooks/3_train_eq_3band.ipynb) | Stage 1 Text-Guided 3-Band EQ v2 (`Spectral CNN` vs. `CLAP HTSAT` vs. Rule Baseline). |
+| [`notebooks/4_train_panning.ipynb`](notebooks/4_train_panning.ipynb) | Stage 3A Panning & Stereo Width v2.1 (`Stereo-CNN` vs. `Text-Only` vs. Spatial Rule). |
+| [`notebooks/5_finetune_htdemucs.ipynb`](notebooks/5_finetune_htdemucs.ipynb) | 4-stem HTDemucs v2 fine-tuning & 50-track BSSEval v4 evaluation gate. |
+
+To rebuild dataset splits and audio caches from a local MUSDB18-HQ directory (`data/raw/musdb18hq/`):
+
 ```bash
 python -m scripts.create_song_splits
 python -m scripts.build_dataset --workers 6
+python -m scripts.build_stereo_cache --zip-out data/cache/waveform16k_stereo.zip
 ```
 
-### 3. Menjalankan Unit Tests
-```bash
-python -m unittest scripts/test_stereo_mixer.py scripts/test_data_pipeline.py scripts/test_models_and_training.py
+## Deployment
+
+Production runs on a single **Azure Linux VM** in `indonesiacentral` (provisioned declaratively with [`infra/main.bicep`](infra/main.bicep)) running the `wadidaw-studio` Docker container on `127.0.0.1:8000` behind **Caddy** with automatic Let's Encrypt HTTPS at **[www.rafah-dev.com](https://www.rafah-dev.com)**.
+
+The GitHub Actions pipeline in [`.github/workflows/studio.yml`](.github/workflows/studio.yml) executes on every push and pull request:
+
+1. **Test (`build`):** builds `Dockerfile` target `test` and runs all 75 backend tests offline on CPU.
+2. **Build & Smoke Check (`build`):** builds the bundled React + FastAPI runtime image, starts a container, and verifies `/api/health` (`"status":"ok"`) and `<title>WadiDAW`.
+3. **Publish (`main` only):** pushes `ghcr.io/savitar393/wadidaw-studio:<sha>` and `:main` to GitHub Container Registry.
+4. **Deploy (`main` + `AZURE_DEPLOY_ENABLED=true`):** authenticates the VM to GHCR via ephemeral `GITHUB_TOKEN`, pulls the new image before replacing `wadidaw-studio`, verifies local `/api/health` (automatically rolling back to the previous image if unhealthy), prunes unused images older than 24 hours, and verifies the public HTTPS URL.
+
+<details>
+<summary><strong>GitHub Actions Variables &amp; Secrets Required for Auto-Deploy</strong></summary>
+
+Configure under **Settings -> Environments -> `production`** (or **Actions Variables / Secrets**):
+
+- **Variables:** `AZURE_DEPLOY_ENABLED=true`, `AZURE_VM_HOST=<vm_public_ip>`, `AZURE_VM_USER=azureuser`, `AZURE_PUBLIC_URL=https://www.rafah-dev.com`
+- **Secrets:** `AZURE_VM_SSH_KEY` (private deploy key authorized on the VM), `AZURE_VM_SSH_KNOWN_HOSTS` (optional, recommended output of `ssh-keyscan -t ed25519,rsa <vm_public_ip>`)
+
+</details>
+
+See [`docs/how_to_deploy.md`](docs/how_to_deploy.md) for local and manual deployment notes.
+
+## Project Structure
+
+```text
+wadidaw-studio/
+├── .github/workflows/studio.yml     # CI/CD: CPU tests, Docker build, GHCR publish, Azure VM SSH deploy
+├── Dockerfile                       # Multi-stage build (Node 24 frontend + Python 3.12 CPU runtime/test)
+├── infra/main.bicep                 # Declarative Azure VM + VNet + NSG + Static IP infrastructure
+├── frontend/                        # React 19 + TypeScript + Tailwind CSS v4 + Vite SPA
+├── wadidaw/
+│   ├── api/                         # FastAPI routes, JWT auth/RBAC, SQLite (WAL), model registry
+│   ├── app/                         # Multimodal inference pipeline, HTDemucs separator, headroom limiter
+│   ├── data/                        # MUSDB18-HQ loaders, 16 kHz / log-mel / EQ / stereo features, HoldoutGuard
+│   ├── models/                      # Gain (EncoderProbeModel + vendored BEATs), EQ, Pan, & M1-M5 baselines
+│   ├── training/                    # Trainers and parameter/spectral/adherence evaluators
+│   └── stereo_mixer.py              # Differentiable W3C constant-power stereo mixer
+├── scripts/                         # Training, evaluation, cache builders, & 75 offline unit tests
+├── notebooks/                       # Unified Gain notebook (0) & per-stage research notebooks (1-5)
+├── data/
+│   ├── splits/musdb18hq_v1.json     # 80 train / 20 val / 50 test split manifest
+│   └── prompts/                     # v1 + v2 Indonesian prompt banks (1,268 unique prompts)
+└── outputs/
+    ├── experiments_full/summary/    # Aggregated 5-epoch Gain Selection tables & figures
+    └── production/                  # Production metadata, eval CSVs, & hf_assets (.pt gitignored)
 ```
 
-### 4. Melatih & Mengevaluasi Model (M1–M4 + Ablasi)
+## Limitations
 
-Setup default (proyek lama, batch 64):
-
-```bash
-python -m scripts.train_models --models m1 m1_audio_only m1_text_only m2 m3 m4 --seeds 42 123 2026 --epochs 25
-```
-
-> ⚠️ `train_models.py` menulis ulang `outputs/main_results.csv`, `outputs/per_seed_results.csv`, dan `outputs/m1_results.csv`. Gunakan `--out-dir` (sejak patch M1) supaya hasil lama tidak tertimpa.
-
-#### 4a. Baseline M1 (Anggota 2) — batch kecil + AMP + gradient accumulation
-
-Semua konfigurasi diatur via CLI; `configs/*.yaml` bersifat dokumentasi (bukan sumber konfigurasi) dan sengaja dibiarkan apa adanya — termasuk `configs/m1.yaml` yang masih menulis `batch_size: 16`. Setelan efektif untuk VRAM 4 GB diatur lewat CLI: `--batch-size 8 --grad-accum 8` agar *effective batch* tetap 64 seperti baseline lama.
-
-```bash
-# E1 — uji kesetaraan akumulasi (6 epoch)
-python -m scripts.train_models --models m1 m1_audio_only m1_text_only \
-  --batch-size 8 --grad-accum 8 --epochs 6 --patience 3 \
-  --run-prefix m1e1 --out-dir outputs/m1_v2
-
-# E2 — baseline utama (30 epoch)
-python -m scripts.train_models --models m1 \
-  --batch-size 8 --grad-accum 8 --epochs 30 --patience 5 \
-  --run-prefix m1e2 --out-dir outputs/m1_v2
-```
-
-#### 4b. Tuning kecil M1 (1 seed per kandidat)
-
-```bash
-python -m scripts.train_models --models m1 --seeds 42 \
-  --batch-size 8 --grad-accum 8 --epochs 50 --patience 8 \
-  --run-prefix tune_ep50 --out-dir outputs/m1_tuning
-# varian lain: --dropout 0.0 | --dropout 0.3 | --hidden-dim 128 | --hidden-dim 512
-#              --lr 5e-4 | --weight-decay 1e-3   (tetap epochs 50, patience 8)
-# pemenang tuning: --dropout 0.0 (tune_drop0_ep50) -> lihat outputs/m1_tuning_leaderboard.csv
-```
-
-> ℹ️ `train.py` menolak menimpa output yang sudah ada (`FileExistsError: Output already exists: ...`). Untuk mengulang prefix yang sama (`--run-prefix`), tambahkan `--overwrite`; kalau tidak, ganti prefix. `outputs/checkpoints/` dan `outputs/training/` selalu menampung hasil tiap prefix secara terpisah, sehingga baseline resmi (`m1_seed*`, `m1e1_*`, `m1e2_*`) aman.
-
-#### 4c. Menjalankan final 3 seed + ablasi
-
-```bash
-python -m scripts.train_models --models m1 m1_audio_only m1_text_only \
-  --seeds 42 123 2026 --batch-size 8 --grad-accum 8 --epochs 50 --patience 8 \
-  --dropout 0.0 --run-prefix m1final --out-dir outputs/m1_final
-# outputs/m1_final/m1_results.csv  -> outputs/m1_results.csv (sudah di-merge)
-```
-
-#### 4d. Membandingkan run M1 (`scripts/compare_m1.py`)
-
-```bash
-# Pairwise (baseline lama vs kandidat), per-seed + summary mean±std
-python -m scripts.compare_m1 --baseline "m1_seed{seed}" \
-  --candidate "m1e2_m1_seed{seed}" --out outputs/m1_e2_vs_e0.csv
-
-# Leaderboard banyak kandidat (mis. hasil tuning, 1 seed)
-python -m scripts.compare_m1 --baseline "m1e2_m1_seed{seed}" --seeds 42 \
-  --runs "tune_ep50_m1_seed{seed},tune_drop30_m1_seed{seed},tune_hid512_m1_seed{seed}" \
-  --out outputs/m1_tuning_leaderboard.csv
-```
-
-Catatan: hasil artefak lama tetap tersimpan — `outputs/m1_v2/` (E1/E2), `outputs/m1_tuning/`, `outputs/m1_final/`, dan `outputs/m1_results_e0.csv` (cadangan tabel E0).
-
-> **Pemetaan deliverable (brief Anggota 2 → repo):** `models/m1_late_fusion.py` ≡ `wadidaw/models/fusion.py` → `LateFusionScratchModel` (plus ablasi `m1_audio_only`/`m1_text_only`); `configs/m1.yaml`; `outputs/m1_results.csv`.
-
-#### 4e. M2 — Late Fusion Pretrained (YAMNet + MiniLM)
-
-**Pemetaan deliverable (brief Anggota 3 → repo):** `models/m2_pretrained_fusion.py` ≡ `wadidaw/models/fusion.py` → `LateFusionPretrainedModel`; hasil di `outputs/m2_final/` dan `outputs/error_analysis.md`.
-
-M2 memakai dua encoder pretrained yang **frozen**:
-- **Audio:** YAMNet (TF Hub `google/yamnet`, ~17 MB; input **waveform 16 kHz mono**, embedding frame 1024-d → pooled mean+max = 2048-d). Fitur `(4, 2049)` di-cache sekali agar training di VRAM 4 GB cepat. Backend alternatif `--panns` (PANNs CNN14, 2048-d) tetap tersedia untuk perbandingan.
-- **Teks:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384-d).
-
-```bash
-pip install tensorflow tensorflow-hub sentence-transformers   # sekali
-# jika handle TF Hub gagal: --yamnet-model <path-lokal-atau-handle-kaggle>
-# atau set env YAMNET_MODEL
-
-# 4e.1 Bangun cache fitur YAMNet (sekali; YAMNet diekstrak per excerpt unik)
-python -m scripts.build_yamnet_cache --pool mean_max
-# -> data/cache/yamnet/*.npy + data/prompts/*_yamnet_samples.json
-```
-
-```bash
-# 4e.2 Tuning kecil M2 (1 seed, 50 epoch, patience 8, batch 16x4 = 64)
-python -m scripts.train_models --models m2 --seeds 42 --yamnet \
-  --text-backend huggingface --batch-size 16 --grad-accum 4 \
-  --epochs 50 --patience 8 --run-prefix tune_m2_d015 \
-  --out-dir outputs/m2_tuning
-# varian lain: --dropout 0.0 | --dropout 0.3 | --hidden-dim 512
-#              --lr 5e-4 | --weight-decay 1e-3
-
-# Leaderboard kandidat (setelah semua run selesai; 1 seed)
-python -m scripts.compare_m1 --baseline "tune_m2_d015_m2_seed{seed}" --seeds 42 \
-  --runs "tune_m2_d0_m2_seed{seed},tune_m2_d03_m2_seed{seed},tune_m2_hid512_m2_seed{seed},tune_m2_lr5e4_m2_seed{seed},tune_m2_wd1e3_m2_seed{seed}" \
-  --out outputs/m2_tuning_leaderboard.csv
-```
-
-```bash
-# 4e.3 Final 3 seed dengan konfigurasi pemenang tuning
-python -m scripts.train_models --models m2 --seeds 42 123 2026 --yamnet \
-  --text-backend huggingface --batch-size 16 --grad-accum 4 \
-  --epochs 50 --patience 8 --dropout 0.15 \
-  --run-prefix m2final --out-dir outputs/m2_final
-```
-
-```bash
-# 4e.4 Error analysis (per stem / prompt / lagu) + clipping audio
-python -m scripts.error_analysis --run-prefix m2final --yamnet \
-  --out-dir outputs/m2_final --report outputs/error_analysis.md
-
-python -m scripts.eval_clipping --run-prefix m2final --yamnet \
-  --split test_human --out outputs/m2_final/clipping.csv
-
-# 4e.5 Ganti baris m2 di tabel tim tanpa menyentuh m1/m3–m5
-python -m scripts.merge_main_results \
-  --source outputs/m2_final/main_results.csv --models m2 \
-  --target outputs/main_results.csv --backup
-```
-
-> i️ `--yamnet` (atau `--panns`) mengganti manifest ke `*_yamnet_samples.json` / `*_panns_samples.json` dan memilih backend audio yang sesuai. `--m2-backend {yamnet,panns,cnn14}` bisa memaksa backend tertentu; `cnn14` tetap tersedia sebagai fallback tanpa cache (backbone CNN14-style frozen pada log-mel).
-
-### 5. Menjalankan Aplikasi Deployment Lokal (React + FastAPI)
-```bash
-# Terminal 1: Backend FastAPI
-uvicorn wadidaw.api.main:app --host 127.0.0.1 --port 8000 --reload
-
-# Terminal 2: Frontend React + Vite
-cd frontend && npm install && npm run dev
-```
-Lihat panduan lengkap di [docs/how_to_deploy.md](docs/how_to_deploy.md).
+- **CPU Inference Latency:** Running HTDemucs stem separation or Transformer encoders (`AST`, `MERT`, `BEATs`) on CPU takes seconds per song; `CNN Scratch + IndoBERT` (`~0.3 s`) is configured as the default gain model for responsive interactive mixing.
+- **Language Scope:** Neural text encoders are fine-tuned specifically on Indonesian mixing instructions; English prompts rely on partial cross-lingual transfer or rule-parser keywords.
+- **MUSDB18-HQ Benchmark Split:** The 80/20 `train`/`validation` split is strictly artist-disjoint and all splits have zero song or prompt overlap, while 3 artists (`Hollow Ground`, `Skelpolu`, `The Long Wait`) inherently appear in both the official SigSep MUSDB18-HQ `train` and `test` partitions.
+- **Model Weights Storage:** Binary `.pt` weights are excluded from Git and must be placed or mounted at `outputs/production/{gain,eq,pan,split}/` for full neural inference.
