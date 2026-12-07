@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import math
+import os
 import re
 import time
 import uuid
@@ -19,6 +21,7 @@ import soundfile as sf
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -162,6 +165,66 @@ def _process_avatar_bytes(raw: bytes) -> bytes:
         raise ValueError("Format gambar tidak valid. Gunakan JPG, PNG, atau WebP.") from exc
 
 
+def _resolve_cors_origins() -> list[str]:
+    origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ]
+    extra = os.environ.get("WADIDAW_CORS_ORIGINS", "")
+    for raw in extra.split(","):
+        cleaned = raw.strip().rstrip("/")
+        if cleaned and cleaned not in origins:
+            origins.append(cleaned)
+    return origins
+
+
+def _resolve_max_concurrent_mix() -> int:
+    raw = os.environ.get("WADIDAW_MAX_CONCURRENT_MIX", "2").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 2
+
+
+class _SelectiveGZipMiddleware:
+    """Apply GZip to compressible JSON/text/JS/CSS responses while skipping binary audio/image streams."""
+
+    def __init__(self, app: Any, minimum_size: int = 1024) -> None:
+        self._raw_app = app
+        self._gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = str(scope.get("path") or "")
+            if (
+                path.endswith(
+                    ("/audio", ".wav", ".mp3", ".flac", ".ogg", ".png", ".jpg", ".jpeg", ".webp", ".woff2")
+                )
+                or "/stems/" in path
+                or (path.startswith("/api/users/") and path.endswith("/avatar"))
+            ):
+                await self._raw_app(scope, receive, send)
+                return
+        await self._gzip_app(scope, receive, send)
+
+
+class _CachedStaticFiles(StaticFiles):
+    """Serve hashed Vite `/assets/*` with immutable caching and HTML entrypoints with `no-cache`."""
+
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            norm = path.lstrip("/")
+            content_type = response.headers.get("content-type", "").lower()
+            if norm.startswith("assets/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif norm in ("", ".") or norm.endswith(".html") or content_type.startswith("text/html"):
+                response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(
     *,
     registry: ModelRegistry | None = None,
@@ -179,6 +242,7 @@ def create_app(
     secret = auth_secret or load_or_create_secret()
     device = resolve_inference_device()
     separations = separation_store or SeparationStore(SongSeparator(ROOT / "outputs/production/split", device))
+    mix_semaphore = asyncio.Semaphore(_resolve_max_concurrent_mix())
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -202,16 +266,12 @@ def create_app(
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:4173",
-            "http://127.0.0.1:4173",
-        ],
+        allow_origins=_resolve_cors_origins(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(_SelectiveGZipMiddleware, minimum_size=1024)
 
     # --- Auth & RBAC Dependencies ---------------------------------------------
 
@@ -291,7 +351,6 @@ def create_app(
                 label=m.label,
                 kind=m.kind,  # type: ignore[arg-type]
                 encoder=m.encoder,
-                path=str(m.path) if m.path else None,
                 is_default=(idx == 0),
             )
             for idx, m in enumerate(models)
@@ -306,7 +365,6 @@ def create_app(
                 label=m.label,
                 kind=m.kind,  # type: ignore[arg-type]
                 encoder=m.encoder,
-                path=str(m.path) if m.path else None,
                 is_default=(idx == 0),
             )
             for idx, m in enumerate(models)
@@ -1003,7 +1061,8 @@ def create_app(
         with ExitStack() as resources:
             directory = resources.enter_context(borrow_separation(separation_id)) if separation_id else None
             try:
-                result = await run_in_threadpool(render, directory)
+                async with mix_semaphore:
+                    result = await run_in_threadpool(render, directory)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             except Exception as exc:
@@ -1315,7 +1374,7 @@ def create_app(
     # Serve compiled React SPA in single-server production mode if frontend/dist exists
     frontend_dist = ROOT / "frontend" / "dist"
     if frontend_dist.is_dir():
-        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+        app.mount("/", _CachedStaticFiles(directory=str(frontend_dist), html=True), name="frontend")
 
     return app
 

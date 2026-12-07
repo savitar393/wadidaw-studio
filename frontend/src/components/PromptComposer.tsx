@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowRight,
   ArrowUp,
@@ -105,15 +106,66 @@ const PRESET_STYLE_META: Array<{
   { Icon: Wind, tag: "Soft & Wide" },
 ];
 
-function modelSubtitle(m: ModelInfo): string | null {
-  if (m.is_default && m.id.startsWith("production:")) {
-    return "Current Best Model";
+interface PopoverCoords {
+  top: number;
+  left: number;
+  placement: "up" | "down";
+  maxListHeight: number;
+}
+
+function computePopoverCoords(
+  triggerEl: HTMLElement,
+  menuEl: HTMLElement,
+  listEl: HTMLElement | null,
+  align: "left" | "right"
+): PopoverCoords | null {
+  const GAP = 8;
+  const MARGIN = 12;
+  const triggerRect = triggerEl.getBoundingClientRect();
+  const scrollHost = triggerEl.closest(".studio-scroll");
+  const hostRect = scrollHost?.getBoundingClientRect();
+  const topBound = hostRect ? Math.max(0, hostRect.top) : 0;
+  const bottomBound = hostRect
+    ? Math.min(window.innerHeight, hostRect.bottom)
+    : window.innerHeight;
+
+  // Close gracefully if the trigger has scrolled outside the visible container
+  if (triggerRect.bottom < topBound || triggerRect.top > bottomBound) {
+    return null;
   }
-  if (m.encoder === "ast") return "Audio Spectrogram Transformer";
-  if (m.encoder === "cnn_scratch") return "Ringan · 1D Waveform CNN";
-  if (m.encoder === "beats") return "Acoustic Token Transformer";
-  if (m.encoder === "mert") return "Music Representation (95M)";
-  if (m.kind === "dsp_fallback") return "Rule-Based · Tanpa Neural";
+
+  const menuWidth = menuEl.offsetWidth || 240;
+  const chromeHeight = listEl ? Math.max(0, menuEl.offsetHeight - listEl.clientHeight) : 0;
+  const naturalHeight = listEl ? chromeHeight + listEl.scrollHeight : menuEl.offsetHeight;
+
+  const spaceAbove = triggerRect.top - topBound - MARGIN - GAP;
+  const spaceBelow = bottomBound - triggerRect.bottom - MARGIN - GAP;
+
+  const placement: "up" | "down" =
+    spaceAbove >= naturalHeight || (spaceBelow < naturalHeight && spaceAbove >= spaceBelow)
+      ? "up"
+      : "down";
+
+  const available = Math.max(120, placement === "up" ? spaceAbove : spaceBelow);
+  const renderedHeight = Math.min(naturalHeight, available);
+
+  const top =
+    placement === "up"
+      ? Math.max(topBound + MARGIN, triggerRect.top - GAP - renderedHeight)
+      : Math.min(bottomBound - MARGIN - renderedHeight, triggerRect.bottom + GAP);
+
+  const rawLeft = align === "right" ? triggerRect.right - menuWidth : triggerRect.left;
+  const left = Math.max(MARGIN, Math.min(window.innerWidth - MARGIN - menuWidth, rawLeft));
+  const maxListHeight = Math.max(96, Math.floor(available - chromeHeight));
+
+  return { top, left, placement, maxListHeight };
+}
+
+function modelSubtitle(m: ModelInfo): string | null {
+  if (m.id.startsWith("production:")) {
+    if (m.encoder === "cnn_scratch") return "Recommended";
+    if (m.encoder === "mert") return "Current Best Model";
+  }
   return null;
 }
 
@@ -181,13 +233,18 @@ export function PromptComposer({
   const [draggingStem, setDraggingStem] = useState<StemKey | null>(null);
 
   const modelPopoverRef = useRef<HTMLDivElement | null>(null);
+  const modelMenuPortalRef = useRef<HTMLDivElement | null>(null);
+  const modelListRef = useRef<HTMLDivElement | null>(null);
   const attachPopoverRef = useRef<HTMLDivElement | null>(null);
+  const attachMenuPortalRef = useRef<HTMLDivElement | null>(null);
   const batchInputRef = useRef<HTMLInputElement | null>(null);
   const songInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef(0);
   const mixPaneRef = useRef<HTMLDivElement | null>(null);
   const splitPaneRef = useRef<HTMLDivElement | null>(null);
   const [sourceViewportHeight, setSourceViewportHeight] = useState<number | null>(null);
+  const [modelCoords, setModelCoords] = useState<PopoverCoords | null>(null);
+  const [attachCoords, setAttachCoords] = useState<PopoverCoords | null>(null);
 
   const selectedModel =
     models.find((m) => m.id === selectedModelId) ?? models[0];
@@ -225,6 +282,64 @@ export function PromptComposer({
     }
   }, [isSplitMode, modelMenuOpen]);
 
+  const updateModelCoords = useCallback(() => {
+    if (!modelPopoverRef.current || !modelMenuPortalRef.current) return;
+    const next = computePopoverCoords(
+      modelPopoverRef.current,
+      modelMenuPortalRef.current,
+      modelListRef.current,
+      "right"
+    );
+    if (!next) {
+      setModelMenuOpen(false);
+      return;
+    }
+    setModelCoords(next);
+  }, []);
+
+  const updateAttachCoords = useCallback(() => {
+    if (!attachPopoverRef.current || !attachMenuPortalRef.current) return;
+    const next = computePopoverCoords(
+      attachPopoverRef.current,
+      attachMenuPortalRef.current,
+      null,
+      "left"
+    );
+    if (!next) {
+      setAttachMenuOpen(false);
+      return;
+    }
+    setAttachCoords(next);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!modelMenuOpen) {
+      setModelCoords(null);
+      return;
+    }
+    updateModelCoords();
+    window.addEventListener("resize", updateModelCoords);
+    window.addEventListener("scroll", updateModelCoords, true);
+    return () => {
+      window.removeEventListener("resize", updateModelCoords);
+      window.removeEventListener("scroll", updateModelCoords, true);
+    };
+  }, [modelMenuOpen, models.length, updateModelCoords]);
+
+  useLayoutEffect(() => {
+    if (!attachMenuOpen) {
+      setAttachCoords(null);
+      return;
+    }
+    updateAttachCoords();
+    window.addEventListener("resize", updateAttachCoords);
+    window.addEventListener("scroll", updateAttachCoords, true);
+    return () => {
+      window.removeEventListener("resize", updateAttachCoords);
+      window.removeEventListener("scroll", updateAttachCoords, true);
+    };
+  }, [attachMenuOpen, isSplitMode, canClearSource, demoSongs.length, updateAttachCoords]);
+
   useEffect(() => {
     if (!modelMenuOpen && !attachMenuOpen) return;
     function handleOutsideClick(e: MouseEvent) {
@@ -232,14 +347,16 @@ export function PromptComposer({
       if (
         modelMenuOpen &&
         modelPopoverRef.current &&
-        !modelPopoverRef.current.contains(target)
+        !modelPopoverRef.current.contains(target) &&
+        (!modelMenuPortalRef.current || !modelMenuPortalRef.current.contains(target))
       ) {
         setModelMenuOpen(false);
       }
       if (
         attachMenuOpen &&
         attachPopoverRef.current &&
-        !attachPopoverRef.current.contains(target)
+        !attachPopoverRef.current.contains(target) &&
+        (!attachMenuPortalRef.current || !attachMenuPortalRef.current.contains(target))
       ) {
         setAttachMenuOpen(false);
       }
@@ -742,54 +859,67 @@ export function PromptComposer({
               />
             </button>
 
-            {attachMenuOpen && (
-              <div
-                role="menu"
-                className="glass-popover animate-popover-enter absolute bottom-full left-0 z-40 mb-2 w-44 overflow-hidden rounded-2xl p-1.5"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={isSplitMode && songPickerDisabled}
-                  onClick={() => {
-                    setAttachMenuOpen(false);
-                    (isSplitMode ? songInputRef : batchInputRef).current?.click();
+            {attachMenuOpen &&
+              createPortal(
+                <div
+                  ref={attachMenuPortalRef}
+                  role="menu"
+                  style={{
+                    position: "fixed",
+                    top: attachCoords?.top ?? 0,
+                    left: attachCoords?.left ?? 0,
+                    visibility: attachCoords ? "visible" : "hidden",
                   }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] disabled:cursor-default disabled:opacity-45 dark:text-white dark:hover:bg-white/12"
+                  className={`glass-popover z-[70] w-44 overflow-hidden rounded-2xl p-1.5 ${
+                    attachCoords?.placement === "down"
+                      ? "animate-popover-enter-down"
+                      : "animate-popover-enter"
+                  }`}
                 >
-                  <Upload className="h-4 w-4 text-[#1348d8] dark:text-[#93c5fd]" aria-hidden="true" />
-                  <span>Upload</span>
-                </button>
-                {demoSongs.length > 0 && (
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={isSplitMode && songPickerDisabled}
                     onClick={() => {
                       setAttachMenuOpen(false);
-                      onSourceModeChange("demo");
+                      (isSplitMode ? songInputRef : batchInputRef).current?.click();
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] dark:text-white dark:hover:bg-white/12"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] disabled:cursor-default disabled:opacity-45 dark:text-white dark:hover:bg-white/12"
                   >
-                    <Disc3 className="h-4 w-4 text-[#1348d8] dark:text-[#93c5fd]" aria-hidden="true" />
-                    <span>Demo</span>
+                    <Upload className="h-4 w-4 text-[#1348d8] dark:text-[#93c5fd]" aria-hidden="true" />
+                    <span>Upload</span>
                   </button>
-                )}
-                {!isSplitMode && canClearSource && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAttachMenuOpen(false);
-                      onClearAllStems();
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-red-700 transition-colors hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/20"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Hapus Semua</span>
-                  </button>
-                )}
-              </div>
-            )}
+                  {demoSongs.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAttachMenuOpen(false);
+                        onSourceModeChange("demo");
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-[#111626] transition-colors hover:bg-[#eef3fd] dark:text-white dark:hover:bg-white/12"
+                    >
+                      <Disc3 className="h-4 w-4 text-[#1348d8] dark:text-[#93c5fd]" aria-hidden="true" />
+                      <span>Demo</span>
+                    </button>
+                  )}
+                  {!isSplitMode && canClearSource && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAttachMenuOpen(false);
+                        onClearAllStems();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[12.5px] font-medium text-red-700 transition-colors hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/20"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      <span>Hapus Semua</span>
+                    </button>
+                  )}
+                </div>,
+                document.body
+              )}
           </div>
 
           {/* Right: inline Model selector + circular icon-only ↑ submit button */}
@@ -820,63 +950,85 @@ export function PromptComposer({
                 </span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 shrink-0 text-[#59647d] transition-transform duration-200 dark:text-blue-200/70 ${
-                    modelMenuOpen ? "rotate-180" : ""
+                    modelMenuOpen && modelCoords?.placement === "up" ? "rotate-180" : ""
                   }`}
                   aria-hidden="true"
                 />
               </button>
 
-              {modelMenuOpen && models.length > 0 && (
-                <div
-                  role="listbox"
-                  aria-label="Daftar model"
-                  className="glass-popover animate-popover-enter absolute right-0 bottom-full z-40 mb-2 w-68 overflow-hidden rounded-2xl p-1.5"
-                >
-                  <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-[0.16em] text-[#59647d] uppercase dark:text-blue-200/55">
-                    Model
-                  </p>
-                  <div className="max-h-64 space-y-0.5 overflow-y-auto">
-                    {models.map((m) => {
-                      const active = m.id === selectedModel?.id;
-                      const subtitle = modelSubtitle(m);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            onSelectModel(m.id);
-                            setModelMenuOpen(false);
-                          }}
-                          className={`flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                            active
-                              ? "bg-[#e8effd] text-[#111626] dark:bg-[#19337a] dark:text-white"
-                              : "text-[#111626] hover:bg-[#f2f6fc] dark:text-blue-50/90 dark:hover:bg-white/10 dark:hover:text-white"
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate text-[12.5px] font-semibold">
-                              {m.label}
-                            </p>
-                            {subtitle && (
-                              <p className="mt-0.5 truncate text-[10.5px] text-[#59647d] dark:text-blue-200/65">
-                                {subtitle}
+              {modelMenuOpen &&
+                models.length > 0 &&
+                createPortal(
+                  <div
+                    ref={modelMenuPortalRef}
+                    role="listbox"
+                    aria-label="Daftar model"
+                    style={{
+                      position: "fixed",
+                      top: modelCoords?.top ?? 0,
+                      left: modelCoords?.left ?? 0,
+                      visibility: modelCoords ? "visible" : "hidden",
+                    }}
+                    className={`glass-popover z-[70] w-68 overflow-hidden rounded-2xl p-1.5 ${
+                      modelCoords?.placement === "down"
+                        ? "animate-popover-enter-down"
+                        : "animate-popover-enter"
+                    }`}
+                  >
+                    <p className="px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-[0.16em] text-[#59647d] uppercase dark:text-blue-200/55">
+                      Model
+                    </p>
+                    <div
+                      ref={modelListRef}
+                      style={
+                        modelCoords
+                          ? { maxHeight: `${modelCoords.maxListHeight}px` }
+                          : undefined
+                      }
+                      className="space-y-0.5 overflow-y-auto"
+                    >
+                      {models.map((m) => {
+                        const active = m.id === selectedModel?.id;
+                        const subtitle = modelSubtitle(m);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onClick={() => {
+                              onSelectModel(m.id);
+                              setModelMenuOpen(false);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                              active
+                                ? "bg-[#e8effd] text-[#111626] dark:bg-[#19337a] dark:text-white"
+                                : "text-[#111626] hover:bg-[#f2f6fc] dark:text-blue-50/90 dark:hover:bg-white/10 dark:hover:text-white"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-[12.5px] font-semibold">
+                                {m.label}
                               </p>
+                              {subtitle && (
+                                <p className="mt-0.5 truncate text-[10.5px] text-[#59647d] dark:text-blue-200/65">
+                                  {subtitle}
+                                </p>
+                              )}
+                            </div>
+                            {active && (
+                              <Check
+                                className="h-4 w-4 shrink-0 text-[#1348d8] dark:text-[#93c5fd]"
+                                aria-hidden="true"
+                              />
                             )}
-                          </div>
-                          {active && (
-                            <Check
-                              className="h-4 w-4 shrink-0 text-[#1348d8] dark:text-[#93c5fd]"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>,
+                  document.body
+                )}
             </div>
 
             <button

@@ -18,7 +18,7 @@ export function TopBar({ isScrolled, theme, onToggleTheme }: TopBarProps) {
           : "bg-transparent"
       }`}
     >
-      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-end justify-between gap-4 px-5 pt-6 pb-5 sm:px-8 sm:pt-8 sm:pb-6 lg:px-10">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-end justify-between gap-4 px-5 pt-3.5 pb-2.5 sm:px-8 sm:pt-4 sm:pb-3.5 lg:px-10">
         {/* Editorial wordmark with royal-blue headphones W logo replacing the first W */}
         <div>
           <h1 className="flex items-baseline text-[32px] leading-none font-extrabold tracking-[-0.03em] text-[#111626] dark:text-white sm:text-[40px]">
@@ -29,7 +29,7 @@ export function TopBar({ isScrolled, theme, onToggleTheme }: TopBarProps) {
             />
             <span>ADIDAW</span>
           </h1>
-          <p className="mt-2 text-[11px] font-medium tracking-[0.28em] text-[#3b4b69] uppercase dark:text-blue-100/75">
+          <p className="mt-1.5 text-[11px] font-medium tracking-[0.28em] text-[#3b4b69] uppercase dark:text-blue-100/75">
             Text-Guided Gain Staging Studio
           </p>
         </div>
@@ -42,7 +42,7 @@ export function TopBar({ isScrolled, theme, onToggleTheme }: TopBarProps) {
               <br className="hidden sm:inline" />{" "}
               To Balance Stems
             </p>
-            <div className="mt-2 flex sm:justify-end">
+            <div className="mt-1.5 flex sm:justify-end">
               <span
                 className="inline-block h-[2px] w-7 rounded-full bg-[#1348d8]/85 dark:bg-[#60a5fa]/90 dark:shadow-[0_0_10px_rgba(96,165,250,0.75)]"
                 aria-hidden="true"

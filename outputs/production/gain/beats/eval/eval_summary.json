@@ -1,0 +1,75 @@
+{
+  "checkpoint": "/content/wadidaw-studio/outputs/production/gain/beats/beats_indobert_prod_best.pt",
+  "encoder": "beats",
+  "best_epoch": 4,
+  "overall": [
+    {
+      "split": "test_human",
+      "gain_saturation_pct": 0.12,
+      "sample_count": 200,
+      "mae_db": 0.358,
+      "rmse_db": 0.4744,
+      "bias_db": 0.001,
+      "max_error_db": 1.8975,
+      "r2": 0.989,
+      "pearson_r": 0.9949,
+      "spearman_rho": 0.9936,
+      "success_rate_1db": 100.0,
+      "mae_per_stem_db": {
+        "vocals": 0.342,
+        "drums": 0.3541,
+        "bass": 0.3552,
+        "other": 0.3807
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.446,
+        "drums": 0.4899,
+        "bass": 0.4259,
+        "other": 0.529
+      },
+      "band_mae_db": 0.2021,
+      "band_mse_norm": 0.000574,
+      "worst_band_error_db": 0.3661,
+      "log_spectral_distance_db": 0.2515,
+      "success_rate_band_001": 100.0,
+      "balance_mae_db": 0.3714,
+      "intent_direction_acc": 90.5,
+      "instruction_adherence": 94.5
+    },
+    {
+      "split": "test_synthetic",
+      "gain_saturation_pct": 0.1,
+      "sample_count": 4000,
+      "mae_db": 0.4353,
+      "rmse_db": 0.6637,
+      "bias_db": 0.0003,
+      "max_error_db": 5.2199,
+      "r2": 0.9802,
+      "pearson_r": 0.9905,
+      "spearman_rho": 0.9893,
+      "success_rate_1db": 92.07,
+      "mae_per_stem_db": {
+        "vocals": 0.4519,
+        "drums": 0.3924,
+        "bass": 0.4052,
+        "other": 0.4918
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.642,
+        "drums": 0.5583,
+        "bass": 0.632,
+        "other": 0.7993
+      },
+      "band_mae_db": 0.2898,
+      "band_mse_norm": 0.001469,
+      "worst_band_error_db": 0.4987,
+      "log_spectral_distance_db": 0.3508,
+      "success_rate_band_001": 96.45,
+      "balance_mae_db": 0.4394,
+      "intent_direction_acc": 93.88,
+      "instruction_adherence": 88.98
+    }
+  ],
+  "clipping": [],
+  "out_dir": "/content/wadidaw-studio/outputs/production/gain/beats/eval"
+}

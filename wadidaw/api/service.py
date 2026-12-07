@@ -107,10 +107,10 @@ def _is_resume_checkpoint_path(path: Path) -> bool:
 
 
 _GAIN_ENCODER_META: dict[str, tuple[str, int]] = {
-    "ast": ("AST", 1),
-    "cnn_scratch": ("CNN Scratch", 2),
-    "beats": ("BEATs", 3),
-    "mert": ("MERT", 4),
+    "cnn_scratch": ("CNN Scratch", 1),
+    "mert": ("MERT", 2),
+    "ast": ("AST", 3),
+    "beats": ("BEATs", 4),
 }
 
 

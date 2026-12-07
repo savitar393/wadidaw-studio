@@ -235,6 +235,7 @@ export function AudioABPlayer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spectrumCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const spectrumLevelsRef = useRef<Float32Array | null>(null);
+  const hasLiveSpectrumRef = useRef(false);
   const paintSpectrumRef = useRef<((timestamp: number) => void) | null>(null);
   const origPeaksRef = useRef<number[]>([]);
   const mixedPeaksRef = useRef<number[]>([]);
@@ -338,6 +339,21 @@ export function AudioABPlayer({
     },
     []
   );
+
+  const resetSpectrumToResting = useCallback(() => {
+    hasLiveSpectrumRef.current = false;
+    if (!spectrumLevelsRef.current) {
+      spectrumLevelsRef.current = new Float32Array(SPECTRUM_BARS);
+    }
+    const levels = spectrumLevelsRef.current;
+    for (let i = 0; i < levels.length; i++) {
+      const centerWeight = Math.sin((i / (levels.length - 1)) * Math.PI);
+      levels[i] = 0.06 + 0.1 * centerWeight * (0.55 + 0.45 * Math.sin(i * 0.38));
+    }
+    if (spectrumCanvasRef.current) {
+      drawSpectrum(spectrumCanvasRef.current, levels);
+    }
+  }, []);
 
   const stopGeneration = useCallback(
     (gen: PlaybackGeneration | null, fadeOut: boolean) => {
@@ -475,6 +491,7 @@ export function AudioABPlayer({
         activeGenRef.current = null;
         stopGeneration(gen, false);
         pauseOffsetRef.current = 0;
+        hasLiveSpectrumRef.current = false;
         isPlayingRef.current = false;
         setIsPlaying(false);
         setCurrentTime(0);
@@ -597,9 +614,7 @@ export function AudioABPlayer({
     activeVariantRef.current = "mixed";
     visualBlendRef.current = 1;
     morphAnimRef.current = null;
-    const spectrumLevels = new Float32Array(SPECTRUM_BARS);
-    spectrumLevelsRef.current = spectrumLevels;
-    if (spectrumCanvasRef.current) drawSpectrum(spectrumCanvasRef.current, spectrumLevels);
+    resetSpectrumToResting();
 
     if (!mix) {
       origBufferRef.current = null;
@@ -687,7 +702,7 @@ export function AudioABPlayer({
       cancelled = true;
       controller.abort();
     };
-  }, [mix?.mix_id, ensureAudioContext, stopGeneration, startSynchronizedPlayback, drawWaveform]);
+  }, [mix?.mix_id, ensureAudioContext, stopGeneration, startSynchronizedPlayback, drawWaveform, resetSpectrumToResting]);
 
   // Seamlessly fetch, decode, and hot-swap ONLY mixed_audio_url after manual fader / EQ rerender
   useEffect(() => {
@@ -744,7 +759,7 @@ export function AudioABPlayer({
     getLivePositionSec,
   ]);
 
-  // Draw a calm resting baseline when visualizer turns on while paused, preserving the last frame during fade-out
+  // Preserve the exact last live spectrum frame when paused mid-song; draw resting baseline only when idle/reset
   useEffect(() => {
     const canvas = spectrumCanvasRef.current;
     if (!canvas) return;
@@ -753,13 +768,13 @@ export function AudioABPlayer({
     }
     const levels = spectrumLevelsRef.current;
     if (!isPlaying && visualizerEnabled) {
-      for (let i = 0; i < levels.length; i++) {
-        const centerWeight = Math.sin((i / (levels.length - 1)) * Math.PI);
-        levels[i] = 0.06 + 0.1 * centerWeight * (0.55 + 0.45 * Math.sin(i * 0.38));
+      if (!hasLiveSpectrumRef.current) {
+        resetSpectrumToResting();
+      } else {
+        drawSpectrum(canvas, levels);
       }
-      drawSpectrum(canvas, levels);
     }
-  }, [visualizerEnabled, isPlaying]);
+  }, [visualizerEnabled, isPlaying, resetSpectrumToResting]);
 
   useEffect(() => {
     const master = masterGainRef.current;
@@ -813,6 +828,7 @@ export function AudioABPlayer({
         const current = levels[index];
         levels[index] = current + (target - current) * (target > current ? attack : release);
       });
+      hasLiveSpectrumRef.current = true;
       drawSpectrum(canvas, levels);
     };
 
@@ -948,6 +964,7 @@ export function AudioABPlayer({
     if (isPlayingRef.current && origBufferRef.current && mixedBufferRef.current) {
       startSynchronizedPlayback(0, true);
     } else {
+      resetSpectrumToResting();
       drawWaveform(0, visualBlendRef.current, true);
     }
   }

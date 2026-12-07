@@ -1,0 +1,75 @@
+{
+  "checkpoint": "/content/wadidaw-studio/outputs/production/gain/cnn_scratch/cnn_scratch_indobert_prod_best.pt",
+  "encoder": "cnn_scratch",
+  "best_epoch": 10,
+  "overall": [
+    {
+      "split": "test_human",
+      "gain_saturation_pct": 0.38,
+      "sample_count": 200,
+      "mae_db": 0.2866,
+      "rmse_db": 0.497,
+      "bias_db": -0.0007,
+      "max_error_db": 2.6042,
+      "r2": 0.9879,
+      "pearson_r": 0.9939,
+      "spearman_rho": 0.9932,
+      "success_rate_1db": 93.0,
+      "mae_per_stem_db": {
+        "vocals": 0.308,
+        "drums": 0.282,
+        "bass": 0.2618,
+        "other": 0.2948
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.5937,
+        "drums": 0.4953,
+        "bass": 0.4036,
+        "other": 0.4767
+      },
+      "band_mae_db": 0.1785,
+      "band_mse_norm": 0.000922,
+      "worst_band_error_db": 0.343,
+      "log_spectral_distance_db": 0.2253,
+      "success_rate_band_001": 96.5,
+      "balance_mae_db": 0.3,
+      "intent_direction_acc": 92.75,
+      "instruction_adherence": 92.5
+    },
+    {
+      "split": "test_synthetic",
+      "gain_saturation_pct": 0.21,
+      "sample_count": 4000,
+      "mae_db": 0.4127,
+      "rmse_db": 0.8012,
+      "bias_db": -0.0006,
+      "max_error_db": 6.7998,
+      "r2": 0.9711,
+      "pearson_r": 0.9855,
+      "spearman_rho": 0.9837,
+      "success_rate_1db": 87.48,
+      "mae_per_stem_db": {
+        "vocals": 0.3366,
+        "drums": 0.4154,
+        "bass": 0.3966,
+        "other": 0.502
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.5909,
+        "drums": 0.777,
+        "bass": 0.6846,
+        "other": 1.0706
+      },
+      "band_mae_db": 0.2595,
+      "band_mse_norm": 0.001997,
+      "worst_band_error_db": 0.4608,
+      "log_spectral_distance_db": 0.3194,
+      "success_rate_band_001": 93.9,
+      "balance_mae_db": 0.4169,
+      "intent_direction_acc": 91.71,
+      "instruction_adherence": 86.7
+    }
+  ],
+  "clipping": [],
+  "out_dir": "/content/wadidaw-studio/outputs/production/gain/cnn_scratch/eval"
+}

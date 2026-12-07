@@ -1255,22 +1255,22 @@ class ProductionStackTests(unittest.TestCase):
             self.assertEqual(
                 ids[:4],
                 [
-                    "production:ast_indobert_prod_best",
                     "production:cnn_scratch_indobert_prod_best",
-                    "production:beats_indobert_prod_best",
                     "production:mert_indobert_prod_best",
+                    "production:ast_indobert_prod_best",
+                    "production:beats_indobert_prod_best",
                 ],
             )
             self.assertEqual(
                 [m.label for m in models[:4]],
                 [
-                    "AST + IndoBERT",
                     "CNN Scratch + IndoBERT",
-                    "BEATs + IndoBERT",
                     "MERT + IndoBERT",
+                    "AST + IndoBERT",
+                    "BEATs + IndoBERT",
                 ],
             )
-            self.assertEqual([m.encoder for m in models[:4]], ["ast", "cnn_scratch", "beats", "mert"])
+            self.assertEqual([m.encoder for m in models[:4]], ["cnn_scratch", "mert", "ast", "beats"])
             self.assertTrue(all("_resume" not in mid for mid in ids))
             custom_entry = next(m for m in models if m.id == "production:custom_prod_best")
             self.assertIsNone(custom_entry.encoder)
@@ -1491,6 +1491,57 @@ class ProductionStackTests(unittest.TestCase):
             self.assertEqual(s2["epochs_run"], 2)
             self.assertEqual([h["epoch"] for h in s2["history"]], [1, 2])
             self.assertFalse((out_dir / "cnn_scratch_indobert_prod_resume.pt").is_file())
+
+    def test_deployment_hardening_wal_privacy_gzip_and_cache_headers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            prod = tmp_dir / "prod"
+            (prod / "gain" / "cnn_scratch").mkdir(parents=True)
+            (prod / "gain" / "cnn_scratch" / "cnn_scratch_indobert_prod_best.pt").write_bytes(b"stub")
+            (prod / "eq" / "spectral_cnn").mkdir(parents=True)
+            (prod / "eq" / "spectral_cnn" / "spectral_cnn_indobert_eq_best.pt").write_bytes(b"stub")
+
+            db = AppDatabase(tmp_dir / "wal_test.db")
+            with db._connect() as conn:
+                journal_mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+            self.assertEqual(str(journal_mode).lower(), "wal")
+
+            registry = ModelRegistry(
+                production_dir=prod,
+                experiments_dir=tmp_dir / "exp",
+                legacy_dir=tmp_dir / "legacy",
+            )
+            app = create_app(
+                registry=registry,
+                session_store=MixSessionStore(max_sessions=2, ttl_seconds=60.0),
+                musdb_root=tmp_dir / "musdb",
+                database=db,
+                auth_secret=b"unit-test-secret-key-at-least-32-bytes!",
+                preload_model=False,
+            )
+            with TestClient(app) as client:
+                # 1. Public model listings must not disclose absolute server filesystem paths
+                for ep in ("/api/models", "/api/eq-models", "/api/pan-models"):
+                    r = client.get(ep)
+                    self.assertEqual(r.status_code, 200)
+                    for item in r.json():
+                        self.assertIsNone(item.get("path"), f"{ep} leaked path: {item}")
+
+                # 2. Large JSON response should be GZip-compressed when client accepts gzip
+                rp = client.get("/api/presets", headers={"Accept-Encoding": "gzip"})
+                self.assertEqual(rp.status_code, 200)
+                self.assertEqual(rp.headers.get("content-encoding"), "gzip")
+
+                # 3. Built frontend static assets should carry proper Cache-Control headers if dist exists
+                if (ROOT / "frontend" / "dist" / "index.html").is_file():
+                    ri = client.get("/")
+                    self.assertEqual(ri.status_code, 200)
+                    self.assertEqual(ri.headers.get("cache-control"), "no-cache")
+                    asset = next((ROOT / "frontend" / "dist" / "assets").glob("*.js"), None)
+                    if asset is not None:
+                        ra = client.get(f"/assets/{asset.name}")
+                        self.assertEqual(ra.status_code, 200)
+                        self.assertIn("immutable", ra.headers.get("cache-control", ""))
 
 
 if __name__ == "__main__":

@@ -34,6 +34,8 @@ COPY notebooks/3_train_eq_3band.ipynb notebooks/4_train_panning.ipynb notebooks/
 CMD ["python", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"]
 
 FROM backend AS runtime
+ENV HF_HUB_OFFLINE=1 \
+    WADIDAW_GAIN_MODEL_CACHE_SIZE=1
 COPY --from=frontend /build/dist/ frontend/dist/
 EXPOSE 8000
 CMD ["uvicorn", "wadidaw.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

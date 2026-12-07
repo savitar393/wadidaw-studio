@@ -1,16 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { AudioABPlayer } from "./components/AudioABPlayer";
 import { CreditsButtonAndOverlay } from "./components/CreditsOverlay";
-import { ExplorePage } from "./components/ExplorePage";
-import { LibraryPage } from "./components/LibraryPage";
 import { MixerConsole } from "./components/MixerConsole";
-import { ProfilePage } from "./components/ProfilePage";
 import { PresetPromptsCard, PromptComposer } from "./components/PromptComposer";
-import { ShareMixModal } from "./components/ShareMixModal";
 import { SoundSettingsCard } from "./components/SoundSettingsCard";
 import { StudioDock } from "./components/StudioDock";
 import { TopBar } from "./components/TopBar";
+
+const ExplorePage = lazy(() =>
+  import("./components/ExplorePage").then((m) => ({ default: m.ExplorePage }))
+);
+const LibraryPage = lazy(() =>
+  import("./components/LibraryPage").then((m) => ({ default: m.LibraryPage }))
+);
+const ProfilePage = lazy(() =>
+  import("./components/ProfilePage").then((m) => ({ default: m.ProfilePage }))
+);
+const ShareMixModal = lazy(() =>
+  import("./components/ShareMixModal").then((m) => ({ default: m.ShareMixModal }))
+);
 import {
   ApiError,
   createMix,
@@ -1270,7 +1279,7 @@ export default function App() {
                   onTrackTitleChange={(next) =>
                     setCustomTrackTitle(next.trim().length > 0 ? next.trim() : null)
                   }
-                  activeModelLabel={activeModelObj?.label ?? "AST + IndoBERT"}
+                  activeModelLabel={activeModelObj?.label ?? "CNN Scratch + IndoBERT"}
                   isDark={isDark}
                 />
 
@@ -1389,55 +1398,63 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === "explore" && (
-            <ExplorePage
-              currentUser={currentUser}
-              selectedUsername={viewingCreatorUsername}
-              onOpenCreator={handleOpenCreatorProfile}
-              onCloseCreator={handleCloseCreatorProfile}
-              onTryPostInStudio={handleTryPostInStudio}
-              onRequireAuth={() => handleTabChange("profile")}
-              onSocialChange={() => {
-                void refreshCurrentUser();
-                void refreshServerNotifications();
-              }}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="soft-card flex min-h-[240px] items-center justify-center rounded-[28px] p-8 text-xs font-medium tracking-[0.14em] text-[#59647d] uppercase dark:text-blue-200/65">
+                Memuat halaman…
+              </div>
+            }
+          >
+            {activeTab === "explore" && (
+              <ExplorePage
+                currentUser={currentUser}
+                selectedUsername={viewingCreatorUsername}
+                onOpenCreator={handleOpenCreatorProfile}
+                onCloseCreator={handleCloseCreatorProfile}
+                onTryPostInStudio={handleTryPostInStudio}
+                onRequireAuth={() => handleTabChange("profile")}
+                onSocialChange={() => {
+                  void refreshCurrentUser();
+                  void refreshServerNotifications();
+                }}
+              />
+            )}
 
-          {activeTab === "library" && (
-            <LibraryPage
-              currentUser={currentUser}
-              onGoToProfile={() => handleTabChange("profile")}
-              onLoadHistoryToStudio={handleLoadHistoryToStudio}
-              onFavoriteChange={handleLibraryFavorite}
-              onFeedbackChange={handleLibraryFeedback}
-            />
-          )}
+            {activeTab === "library" && (
+              <LibraryPage
+                currentUser={currentUser}
+                onGoToProfile={() => handleTabChange("profile")}
+                onLoadHistoryToStudio={handleLoadHistoryToStudio}
+                onFavoriteChange={handleLibraryFavorite}
+                onFeedbackChange={handleLibraryFeedback}
+              />
+            )}
 
-          {activeTab === "profile" && (
-            <ProfilePage
-              currentUser={currentUser}
-              onAuthSuccess={handleAuthSuccess}
-              onProfileUpdated={(updated) => setCurrentUser(updated)}
-              onLogout={handleLogout}
-              notifications={notifications}
-              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
-              onOpenNotification={(notif) => {
-                handleMarkSingleNotificationRead(notif);
-                if (notif.actorUsername) {
-                  handleOpenCreatorProfile(notif.actorUsername);
-                }
-              }}
-              onDismissNotification={handleDismissNotification}
-              onOpenCreatorProfile={handleOpenCreatorProfile}
-              onTryPostInStudio={handleTryPostInStudio}
-              onSocialChange={() => {
-                void refreshCurrentUser();
-                void refreshServerNotifications();
-              }}
-              onAdminUsersLoaded={handleAdminUsersLoaded}
-            />
-          )}
+            {activeTab === "profile" && (
+              <ProfilePage
+                currentUser={currentUser}
+                onAuthSuccess={handleAuthSuccess}
+                onProfileUpdated={(updated) => setCurrentUser(updated)}
+                onLogout={handleLogout}
+                notifications={notifications}
+                onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+                onOpenNotification={(notif) => {
+                  handleMarkSingleNotificationRead(notif);
+                  if (notif.actorUsername) {
+                    handleOpenCreatorProfile(notif.actorUsername);
+                  }
+                }}
+                onDismissNotification={handleDismissNotification}
+                onOpenCreatorProfile={handleOpenCreatorProfile}
+                onTryPostInStudio={handleTryPostInStudio}
+                onSocialChange={() => {
+                  void refreshCurrentUser();
+                  void refreshServerNotifications();
+                }}
+                onAdminUsersLoaded={handleAdminUsersLoaded}
+              />
+            )}
+          </Suspense>
               </div>
             </main>
           </div>
@@ -1451,19 +1468,23 @@ export default function App() {
 
         {activeTab === "home" && <CreditsButtonAndOverlay />}
 
-        <ShareMixModal
-          open={shareModalOpen}
-          mix={mixResult}
-          defaultTitle={trackTitle}
-          onClose={() => setShareModalOpen(false)}
-          onPublished={() => {
-            void refreshCurrentUser();
-          }}
-          onGoToExplore={() => {
-            handleCloseCreatorProfile();
-            handleTabChange("explore");
-          }}
-        />
+        {shareModalOpen && (
+          <Suspense fallback={null}>
+            <ShareMixModal
+              open={shareModalOpen}
+              mix={mixResult}
+              defaultTitle={trackTitle}
+              onClose={() => setShareModalOpen(false)}
+              onPublished={() => {
+                void refreshCurrentUser();
+              }}
+              onGoToExplore={() => {
+                handleCloseCreatorProfile();
+                handleTabChange("explore");
+              }}
+            />
+          </Suspense>
+        )}
       </div>
     </div>
   );

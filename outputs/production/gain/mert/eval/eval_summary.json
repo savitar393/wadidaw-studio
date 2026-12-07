@@ -1,0 +1,75 @@
+{
+  "checkpoint": "/content/wadidaw-studio/outputs/production/gain/mert/mert_indobert_prod_best.pt",
+  "encoder": "mert",
+  "best_epoch": 12,
+  "overall": [
+    {
+      "split": "test_human",
+      "gain_saturation_pct": 0.12,
+      "sample_count": 200,
+      "mae_db": 0.2372,
+      "rmse_db": 0.384,
+      "bias_db": 0.0003,
+      "max_error_db": 2.1967,
+      "r2": 0.9928,
+      "pearson_r": 0.9964,
+      "spearman_rho": 0.9955,
+      "success_rate_1db": 99.0,
+      "mae_per_stem_db": {
+        "vocals": 0.296,
+        "drums": 0.2328,
+        "bass": 0.1899,
+        "other": 0.2303
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.4447,
+        "drums": 0.4574,
+        "bass": 0.2511,
+        "other": 0.3461
+      },
+      "band_mae_db": 0.1507,
+      "band_mse_norm": 0.000432,
+      "worst_band_error_db": 0.2854,
+      "log_spectral_distance_db": 0.1881,
+      "success_rate_band_001": 100.0,
+      "balance_mae_db": 0.251,
+      "intent_direction_acc": 93.75,
+      "instruction_adherence": 93.5
+    },
+    {
+      "split": "test_synthetic",
+      "gain_saturation_pct": 0.21,
+      "sample_count": 4000,
+      "mae_db": 0.3785,
+      "rmse_db": 0.746,
+      "bias_db": -0.0005,
+      "max_error_db": 6.944,
+      "r2": 0.9749,
+      "pearson_r": 0.9874,
+      "spearman_rho": 0.9861,
+      "success_rate_1db": 90.62,
+      "mae_per_stem_db": {
+        "vocals": 0.3084,
+        "drums": 0.4133,
+        "bass": 0.3565,
+        "other": 0.4357
+      },
+      "rmse_per_stem_db": {
+        "vocals": 0.546,
+        "drums": 0.9119,
+        "bass": 0.6229,
+        "other": 0.8416
+      },
+      "band_mae_db": 0.2385,
+      "band_mse_norm": 0.001607,
+      "worst_band_error_db": 0.4184,
+      "log_spectral_distance_db": 0.2887,
+      "success_rate_band_001": 95.08,
+      "balance_mae_db": 0.3826,
+      "intent_direction_acc": 95.29,
+      "instruction_adherence": 89.78
+    }
+  ],
+  "clipping": [],
+  "out_dir": "/content/wadidaw-studio/outputs/production/gain/mert/eval"
+}

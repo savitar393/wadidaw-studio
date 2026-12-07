@@ -57,6 +57,28 @@ function formatDb(value: number, signed = true, decimals = 2): string {
   return `${prefix}${value.toFixed(decimals)} dB`;
 }
 
+/** Paint base track blue up to min(AI, Manual), highlighting only the AI-to-Manual delta span in amber. */
+function buildSliderTrackBackground(
+  pct: number,
+  aiPct: number,
+  isManual: boolean,
+  isDark: boolean
+): string {
+  const blue = isDark ? "#60a5fa" : "#1348d8";
+  const amber = isDark ? "#fbbf24" : "#d97706";
+  const track = isDark ? "rgba(255,255,255,0.2)" : "rgba(15,23,42,0.14)";
+  const p = Math.max(0, Math.min(100, pct));
+  const a = Math.max(0, Math.min(100, aiPct));
+
+  if (!isManual) {
+    return `linear-gradient(to right, ${blue} ${p}%, ${track} ${p}%)`;
+  }
+
+  const lo = Math.min(a, p);
+  const hi = Math.max(a, p);
+  return `linear-gradient(to right, ${blue} 0%, ${blue} ${lo}%, ${amber} ${lo}%, ${amber} ${hi}%, ${track} ${hi}%, ${track} 100%)`;
+}
+
 function valueToY(
   valueDb: number,
   minDb: number,
@@ -664,17 +686,12 @@ export function MixerConsole({
               const meta = STEM_META[stemKey];
               const isActive = mix ? mix.active_mask[stemKey] : false;
               const gainVal = mix ? draftGains[stemKey] : 0;
+              const aiGainVal = mix?.ai_gains_db[stemKey] ?? 0;
               const isManual =
-                mix !== null && Math.abs(gainVal - (mix.ai_gains_db[stemKey] ?? 0)) > 0.04;
+                mix !== null && Math.abs(gainVal - aiGainVal) > 0.04;
               const balancePred = mix?.balance_pred_db?.[stemKey] ?? null;
               const pct = ((gainVal - GAIN_MIN) / (GAIN_MAX - GAIN_MIN)) * 100;
-              const fillColor = isManual
-                ? isDark
-                  ? "#fbbf24"
-                  : "#d97706"
-                : isDark
-                  ? "#60a5fa"
-                  : "#1348d8";
+              const aiPct = ((aiGainVal - GAIN_MIN) / (GAIN_MAX - GAIN_MIN)) * 100;
 
               return (
                 <div
@@ -711,9 +728,7 @@ export function MixerConsole({
                     }
                     className={`cobalt-slider mt-2.5 min-w-0 w-full ${isManual ? "manual-slider" : ""}`}
                     style={{
-                      background: isDark
-                        ? `linear-gradient(to right, ${fillColor} ${pct}%, rgba(255,255,255,0.2) ${pct}%)`
-                        : `linear-gradient(to right, ${fillColor} ${pct}%, rgba(15,23,42,0.14) ${pct}%)`,
+                      background: buildSliderTrackBackground(pct, aiPct, isManual, isDark),
                     }}
                   />
 
@@ -1029,13 +1044,7 @@ export function MixerConsole({
                       const aiVal = mix?.ai_eq_db?.[stemKey]?.[bandKey] ?? 0;
                       const isBandManual = mix !== null && Math.abs(val - aiVal) > 0.04;
                       const pct = ((val - EQ_MIN) / (EQ_MAX - EQ_MIN)) * 100;
-                      const fillColor = isBandManual
-                        ? isDark
-                          ? "#fbbf24"
-                          : "#d97706"
-                        : isDark
-                          ? "#60a5fa"
-                          : "#1348d8";
+                      const aiPct = ((aiVal - EQ_MIN) / (EQ_MAX - EQ_MIN)) * 100;
                       const bMeta = EQ_BAND_META[bandKey];
                       return (
                         <div key={bandKey} className="flex min-w-0 items-center gap-1.5">
@@ -1056,9 +1065,7 @@ export function MixerConsole({
                             }
                             className={`cobalt-slider min-w-0 w-full flex-1 ${isBandManual ? "manual-slider" : ""}`}
                             style={{
-                              background: isDark
-                                ? `linear-gradient(to right, ${fillColor} ${pct}%, rgba(255,255,255,0.2) ${pct}%)`
-                                : `linear-gradient(to right, ${fillColor} ${pct}%, rgba(15,23,42,0.14) ${pct}%)`,
+                              background: buildSliderTrackBackground(pct, aiPct, isBandManual, isDark),
                             }}
                           />
                           <span
@@ -1153,6 +1160,8 @@ export function MixerConsole({
                     const value = draftPanning[key][stem];
                     const refValue = originalPanning[key][stem];
                     const isControlManual = mix !== null && Math.abs(value - refValue) > 0.005;
+                    const pct = ((value - min) / (max - min)) * 100;
+                    const aiPct = ((refValue - min) / (max - min)) * 100;
                     const display = key === "pans" ? panLabel(value) : `${Math.round(100 * value)}%`;
                     return (
                       <label key={key} className="block">
@@ -1181,6 +1190,9 @@ export function MixerConsole({
                           className={`cobalt-slider mt-1.5 w-full min-w-0 ${
                             isControlManual ? "manual-slider" : ""
                           }`}
+                          style={{
+                            background: buildSliderTrackBackground(pct, aiPct, isControlManual, isDark),
+                          }}
                         />
                       </label>
                     );
